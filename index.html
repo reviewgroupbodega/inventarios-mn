@@ -1,0 +1,1700 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Inventarios MN</title>
+  <meta name="theme-color" content="#0f172a" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+    body { font-family: 'Inter', sans-serif; }
+  </style>
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-screen flex flex-col">
+
+  <!-- Barra Superior -->
+  <header class="bg-slate-900 text-white shadow-md sticky top-0 z-30">
+    <div class="max-w-6xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <div class="w-11 h-11 rounded-xl bg-black border border-slate-500/60 flex items-center justify-center shadow-inner shrink-0">
+          <svg viewBox="0 0 64 64" class="w-8 h-8" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="silverGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#f8fafc" />
+                <stop offset="50%" stop-color="#cbd5e1" />
+                <stop offset="100%" stop-color="#64748b" />
+              </linearGradient>
+            </defs>
+            <rect x="4" y="4" width="56" height="56" rx="12" fill="#090d16" stroke="url(#silverGrad)" stroke-width="2.5"/>
+            <text x="50%" y="54%" dominant-baseline="middle" text-anchor="middle" fill="url(#silverGrad)" font-family="Inter, Arial, sans-serif" font-weight="800" font-size="23" letter-spacing="1">MN</text>
+          </svg>
+        </div>
+        <div>
+          <div class="flex items-center gap-2 flex-wrap">
+            <h1 class="text-lg sm:text-xl font-extrabold tracking-tight text-white">Inventarios MN</h1>
+            <span id="saveIndicator" class="text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">Listo</span>
+            <button id="cloudStatusBtn" type="button" onclick="requestCloudModal()" class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-700 text-slate-300 border border-slate-600 hover:bg-slate-600 transition flex items-center gap-1.5 cursor-pointer">
+              <span id="cloudStatusDot" class="w-2 h-2 rounded-full bg-slate-400"></span>
+              <span id="cloudStatusText">Modo Local</span>
+            </button>
+          </div>
+          <p class="text-xs text-slate-400">Control de bodega móvil y PC • Docenas y Unidades</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2 flex-wrap">
+        <button id="installAppBtn" type="button" onclick="triggerPwaInstall()" class="hidden px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-semibold transition shadow-sm cursor-pointer">
+          📲 Instalar App
+        </button>
+        <button type="button" onclick="exportAllExcel()" class="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-semibold transition shadow-sm flex items-center gap-1.5 cursor-pointer">
+          <span>📊</span> Exportar Todo (Excel)
+        </button>
+        <button type="button" onclick="openDataModal()" class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs sm:text-sm font-semibold transition flex items-center gap-1.5 cursor-pointer">
+          <span>⚙️</span> Gestión
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Contenido Principal -->
+  <main class="max-w-6xl w-full mx-auto px-4 py-5 flex-1 space-y-5">
+
+    <!-- Tarjetas de Resumen -->
+    <section class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+      <div class="bg-white rounded-xl p-4 shadow-sm border border-slate-200/80">
+        <p class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Ubicaciones</p>
+        <p id="statLocations" class="text-2xl font-extrabold text-slate-900 mt-1">0</p>
+      </div>
+      <div class="bg-white rounded-xl p-4 shadow-sm border border-slate-200/80">
+        <p class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Líneas / Refs</p>
+        <p id="statLines" class="text-2xl font-extrabold text-slate-900 mt-1">0</p>
+      </div>
+      <div class="bg-white rounded-xl p-4 shadow-sm border border-slate-200/80">
+        <p class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Total Docenas</p>
+        <p id="statDozens" class="text-2xl font-extrabold text-amber-600 mt-1">0</p>
+      </div>
+      <div class="bg-white rounded-xl p-4 shadow-sm border border-slate-200/80">
+        <p class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Total Prendas</p>
+        <p id="statPieces" class="text-2xl font-extrabold text-emerald-600 mt-1">0</p>
+      </div>
+    </section>
+
+    <!-- Nueva Ubicación y Buscadores Generales -->
+    <section class="bg-white rounded-xl p-4 shadow-sm border border-slate-200/80 space-y-3">
+      <div class="flex flex-col md:flex-row gap-3">
+        <form onsubmit="handleCreateLocation(event)" class="flex-1 flex gap-2">
+          <input id="newLocationInput" type="text" placeholder="Ej. Pasillo A - Estante 1, Bodega Norte, Caja #12..." required
+            class="flex-1 px-3.5 py-2.5 rounded-lg border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          <button type="submit" class="px-4 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold transition shrink-0 cursor-pointer">
+            + Crear Ubicación
+          </button>
+        </form>
+
+        <div class="flex items-center gap-2">
+          <input id="searchLocationsInput" type="text" oninput="renderApp()" placeholder="Filtrar ubicaciones..."
+            class="w-full md:w-52 px-3 py-2.5 rounded-lg border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          <button type="button" onclick="toggleAllLocations(false)" class="px-3 py-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition shrink-0 cursor-pointer">
+            Abrir Todas
+          </button>
+          <button type="button" onclick="toggleAllLocations(true)" class="px-3 py-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition shrink-0 cursor-pointer">
+            Cerrar Todas
+          </button>
+        </div>
+      </div>
+
+      <!-- Buscador General por Referencia o Código de Barras -->
+      <div class="pt-2 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center gap-2">
+        <div class="relative flex-1">
+          <input id="globalItemSearchInput" type="text" oninput="renderGlobalSearch()"
+            placeholder="🔍 Buscar referencia o código de barras en toda la bodega (te indica en qué ubicación está)..."
+            class="w-full px-3.5 py-2.5 rounded-lg border border-indigo-200 bg-indigo-50/40 text-sm focus:outline-none focus:bg-white focus:ring-2 focus:ring-indigo-500" />
+        </div>
+        <button id="clearGlobalSearchBtn" type="button" onclick="clearGlobalSearch()" class="hidden px-3 py-2 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-700 text-xs font-semibold cursor-pointer shrink-0">
+          Limpiar búsqueda
+        </button>
+      </div>
+
+      <!-- Resultados del Buscador General -->
+      <div id="globalSearchResults" class="hidden pt-2"></div>
+    </section>
+
+    <!-- Lista de Ubicaciones -->
+    <section id="locationsContainer" class="space-y-4"></section>
+  </main>
+
+  <!-- Pie de Página -->
+  <footer class="bg-white border-t border-slate-200 py-3 px-4 text-xs text-slate-500 mt-8">
+    <div class="max-w-6xl mx-auto flex flex-wrap justify-between items-center gap-2">
+      <span><strong>Inventarios MN</strong> • Sincronización independiente por ubicación.</span>
+      <span>1 Docena = 12 Unidades • Exportación directa a Microsoft Excel (.xlsx)</span>
+    </div>
+  </footer>
+
+  <!-- Modal PIN de Seguridad -->
+  <div id="pinModal" class="fixed inset-0 bg-slate-900/60 hidden items-center justify-center p-4 z-50">
+    <div class="bg-white rounded-2xl max-w-xs w-full p-6 shadow-2xl space-y-4">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+        <h3 id="pinModalTitle" class="text-base font-bold text-slate-900">PIN de Seguridad</h3>
+        <button type="button" onclick="closePinModal()" class="text-slate-400 hover:text-slate-600 text-xl font-bold cursor-pointer">&times;</button>
+      </div>
+      <p id="pinModalDesc" class="text-xs text-slate-500">Ingresa el PIN para continuar.</p>
+      <form onsubmit="handlePinSubmit(event)" class="space-y-3">
+        <input id="pinInput" type="password" inputmode="numeric" required placeholder="••••"
+          class="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-center text-base font-bold tracking-widest focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+        <p id="pinErrorMsg" class="text-xs text-rose-600 font-semibold hidden">PIN incorrecto.</p>
+        <div class="flex justify-end gap-2 pt-1">
+          <button type="button" onclick="closePinModal()" class="px-3 py-2 rounded-lg text-slate-600 hover:bg-slate-100 text-xs font-semibold cursor-pointer">
+            Cancelar
+          </button>
+          <button type="submit" class="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold cursor-pointer">
+            Confirmar
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal Gestión de Datos y Respaldo -->
+  <div id="dataModal" class="fixed inset-0 bg-slate-900/60 hidden items-center justify-center p-4 z-50">
+    <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-5">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+        <h3 class="text-lg font-bold text-slate-900">Gestión de Datos y Respaldo</h3>
+        <button type="button" onclick="closeDataModal()" class="text-slate-400 hover:text-slate-600 text-xl font-bold cursor-pointer">&times;</button>
+      </div>
+
+      <div class="space-y-3">
+        <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+          <p class="text-sm font-semibold text-slate-800">Copia de Seguridad (.JSON)</p>
+          <p class="text-xs text-slate-500">Descarga un archivo con fecha y hora exacta para guardar o restaurar tu inventario completo.</p>
+          <div class="flex gap-2 pt-1">
+            <button type="button" onclick="downloadBackup()" class="flex-1 py-2 px-3 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold transition cursor-pointer">
+              ⬇️ Descargar Respaldo
+            </button>
+            <label class="flex-1 py-2 px-3 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 text-xs font-semibold text-center transition cursor-pointer">
+              ⬆️ Restaurar Respaldo
+              <input type="file" accept=".json" onchange="restoreBackup(event)" class="hidden" />
+            </label>
+          </div>
+        </div>
+
+        <div class="p-3.5 rounded-xl bg-rose-50 border border-rose-200 space-y-2">
+          <p class="text-sm font-semibold text-rose-800">Zona de Peligro • Vaciar Inventario</p>
+          <p class="text-xs text-rose-600">Elimina todas las ubicaciones y prendas registradas. Requiere clave <strong>456</strong>.</p>
+          <div class="flex gap-2 pt-1">
+            <input id="clearPasswordInput" type="password" placeholder="Clave (456)"
+              class="w-28 px-3 py-1.5 rounded-lg border border-rose-300 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-rose-500" />
+            <button type="button" onclick="clearAllInventory()" class="flex-1 py-1.5 px-3 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold transition cursor-pointer">
+              🗑️ Borrar Todo el Inventario
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="text-right">
+        <button type="button" onclick="closeDataModal()" class="px-4 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Sincronización en la Nube (Firebase) -->
+  <div id="cloudModal" class="fixed inset-0 bg-slate-900/60 hidden items-center justify-center p-4 z-50">
+    <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-4">
+      <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+        <h3 class="text-lg font-bold text-slate-900">Sincronización en la Nube (Firebase)</h3>
+        <button type="button" onclick="closeCloudModal()" class="text-slate-400 hover:text-slate-600 text-xl font-bold cursor-pointer">&times;</button>
+      </div>
+
+      <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1">
+        <p id="cloudModalCurrentState" class="font-bold text-slate-800">Estado actual: Modo Local</p>
+        <p class="text-slate-500">Todos los dispositivos con el mismo <strong>Código de Bodega / Sala</strong> ven y actualizan el mismo inventario en tiempo real.</p>
+        <p id="cloudModalError" class="text-rose-600 font-semibold hidden pt-1"></p>
+      </div>
+
+      <form onsubmit="saveCloudConfig(event)" class="space-y-3">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">API Key *</label>
+          <input id="fbApiKey" type="text" required placeholder="AIzaSy..."
+            class="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+        </div>
+        <div class="grid grid-cols-2 gap-2.5">
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">Project ID *</label>
+            <input id="fbProjectId" type="text" required placeholder="inventario-mn"
+              class="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">Código de Bodega / Sala</label>
+            <input id="fbRoomCode" type="text" required placeholder="inventarios-mn"
+              class="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-2.5">
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">Auth Domain</label>
+            <input id="fbAuthDomain" type="text" placeholder="inventario-mn.firebaseapp.com"
+              class="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1">App ID (Firebase)</label>
+            <input id="fbAppId" type="text" placeholder="1:580798166595:web:..."
+              class="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between gap-2 pt-2">
+          <button type="button" onclick="disconnectCloud()" class="px-3 py-2 rounded-lg text-rose-600 hover:bg-rose-50 text-xs font-bold transition cursor-pointer">
+            Desconectar Nube
+          </button>
+          <div class="flex gap-2">
+            <button type="button" onclick="closeCloudModal()" class="px-3 py-2 rounded-lg text-slate-600 hover:bg-slate-100 text-xs font-semibold cursor-pointer">
+              Cancelar
+            </button>
+            <button type="submit" class="px-4 py-2 rounded-lg bg-sky-600 hover:bg-sky-500 text-white text-xs font-bold shadow-sm transition cursor-pointer">
+              Conectar y Sincronizar
+            </button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Lógica Principal -->
+  <script>
+    const APP_VERSION = "2026.12.17.v17";
+    const DEFAULT_CLOUD_CONFIG = {
+      apiKey: "AIzaSyC4BqQqdc6HZEGiHiGLGI2gf6uKifLpZ5U",
+      projectId: "inventario-mn",
+      authDomain: "inventario-mn.firebaseapp.com",
+      appId: "1:580798166595:web:d762a1ff2c8ecb01dc46f6",
+      roomCode: "inventarios-mn"
+    };
+
+    const PIN_EDIT_DELETE = "456";
+    const PIN_CLOUD = "0023";
+
+    const STORAGE_KEYS_CANDIDATES = [
+      "inventarios_mn_data_v2",
+      "inventarios_mn_data_v1",
+      "inventarios_mn_data"
+    ];
+    const PRIMARY_STORAGE_KEY = "inventarios_mn_data_v2";
+    const DELETED_IDS_KEY = "inventarios_mn_deleted_locs_v1";
+    const CLOUD_CFG_KEY = "inventarios_mn_cloud_cfg_v1";
+    const PAGE_SIZE = 100;
+
+    let locations = [];
+    let visibleLimits = {};
+    let onlyDuplicatesFilter = {};
+    let editingItem = null;
+    let deferredPrompt = null;
+
+    let isCloudConnected = false;
+    let isApplyingRemote = false;
+
+    let permanentlyDeletedLocIds = new Set();
+    try {
+      const savedDel = JSON.parse(localStorage.getItem(DELETED_IDS_KEY) || "[]");
+      if (Array.isArray(savedDel)) savedDel.forEach(id => permanentlyDeletedLocIds.add(id));
+    } catch (e) {}
+
+    function markLocationAsDeleted(locId) {
+      if (!locId) return;
+      permanentlyDeletedLocIds.add(locId);
+      try {
+        localStorage.setItem(DELETED_IDS_KEY, JSON.stringify(Array.from(permanentlyDeletedLocIds).slice(-200)));
+      } catch (e) {}
+    }
+
+    const recentlyEditedLocTimestamps = new Map();
+
+    let unlockedEditDelete = false;
+    let unlockedCloud = false;
+    let pendingPinCallback = null;
+    let pendingExpectedPin = null;
+
+    function escapeHtml(str) {
+      return String(str || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function formatNowDate() {
+      const now = new Date();
+      const dd = String(now.getDate()).padStart(2, "0");
+      const mm = String(now.getMonth() + 1).padStart(2, "0");
+      const yyyy = now.getFullYear();
+      const hh = String(now.getHours()).padStart(2, "0");
+      const min = String(now.getMinutes()).padStart(2, "0");
+      return `${dd}/${mm}/${yyyy} ${hh}:${min}`;
+    }
+
+    function normalizeRefKey(ref) {
+      return String(ref || "").replace(/\s+/g, " ").trim().toUpperCase();
+    }
+
+    function getGlobalRefCounts(allLocations) {
+      const counts = new Map();
+      (Array.isArray(allLocations) ? allLocations : []).forEach(loc => {
+        (Array.isArray(loc.items) ? loc.items : []).forEach(it => {
+          const key = normalizeRefKey(it.ref);
+          if (!key) return;
+          counts.set(key, (counts.get(key) || 0) + 1);
+        });
+      });
+      return counts;
+    }
+
+    function normalizeLocation(l) {
+      return {
+        id: l.id || ("loc_" + Math.random().toString(36).slice(2, 7)),
+        name: String(l.name || "Ubicación"),
+        closed: Boolean(l.closed),
+        createdAt: Number(l.createdAt) || Date.now(),
+        updatedAt: Number(l.updatedAt) || Date.now(),
+        items: Array.isArray(l.items) ? l.items.map(i => ({
+          id: i.id || ("itm_" + Math.random().toString(36).slice(2, 7)),
+          ref: String(i.ref || ""),
+          barcode: String(i.barcode || ""),
+          desc: String(i.desc || ""),
+          dozens: Number(i.dozens) || 0,
+          units: Number(i.units) || 0,
+          updatedAtLabel: String(i.updatedAtLabel || "")
+        })) : []
+      };
+    }
+
+    function requirePin(expectedPin, title, desc, onSuccess) {
+      if (expectedPin === PIN_EDIT_DELETE && unlockedEditDelete) {
+        onSuccess();
+        return;
+      }
+      if (expectedPin === PIN_CLOUD && unlockedCloud) {
+        onSuccess();
+        return;
+      }
+      pendingExpectedPin = expectedPin;
+      pendingPinCallback = onSuccess;
+
+      document.getElementById("pinModalTitle").textContent = title;
+      document.getElementById("pinModalDesc").textContent = desc;
+      const input = document.getElementById("pinInput");
+      input.value = "";
+      document.getElementById("pinErrorMsg").classList.add("hidden");
+      const modal = document.getElementById("pinModal");
+      modal.classList.remove("hidden");
+      modal.classList.add("flex");
+      setTimeout(() => input.focus(), 50);
+    }
+
+    window.closePinModal = function() {
+      pendingPinCallback = null;
+      pendingExpectedPin = null;
+      const modal = document.getElementById("pinModal");
+      modal.classList.add("hidden");
+      modal.classList.remove("flex");
+    };
+
+    window.handlePinSubmit = function(e) {
+      e.preventDefault();
+      const entered = document.getElementById("pinInput").value.trim();
+      if (entered === pendingExpectedPin) {
+        if (pendingExpectedPin === PIN_EDIT_DELETE) unlockedEditDelete = true;
+        if (pendingExpectedPin === PIN_CLOUD) unlockedCloud = true;
+        const cb = pendingPinCallback;
+        closePinModal();
+        if (typeof cb === "function") cb();
+      } else {
+        document.getElementById("pinErrorMsg").classList.remove("hidden");
+      }
+    };
+
+    function loadLocalData() {
+      for (const key of STORAGE_KEYS_CANDIDATES) {
+        try {
+          const raw = localStorage.getItem(key);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            const arr = Array.isArray(parsed) ? parsed : (parsed && Array.isArray(parsed.locations) ? parsed.locations : null);
+            if (Array.isArray(arr) && arr.length > 0) {
+              return arr
+                .map(normalizeLocation)
+                .filter(l => !permanentlyDeletedLocIds.has(l.id));
+            }
+          }
+        } catch (e) {
+          console.error("Error leyendo clave local " + key + ":", e);
+        }
+      }
+      return [];
+    }
+
+    function saveLocalOnly(data) {
+      try {
+        localStorage.setItem(PRIMARY_STORAGE_KEY, JSON.stringify(data));
+      } catch (e) {
+        console.error("Error guardando datos locales:", e);
+      }
+    }
+
+    window.getSavedCloudConfig = function() {
+      try {
+        const raw = localStorage.getItem(CLOUD_CFG_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && parsed.disabled) return null;
+          if (parsed && parsed.apiKey && parsed.projectId) {
+            return { ...DEFAULT_CLOUD_CONFIG, ...parsed };
+          }
+        }
+      } catch (e) {}
+      return { ...DEFAULT_CLOUD_CONFIG };
+    };
+
+    function updateSaveIndicator(text, tone = "emerald") {
+      const el = document.getElementById("saveIndicator");
+      if (!el) return;
+      el.textContent = text;
+      el.className = tone === "sky"
+        ? "text-[11px] font-medium px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-300 border border-sky-500/30"
+        : "text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30";
+    }
+
+    window.updateCloudBadge = function(status, errorMsg = "") {
+      const btn = document.getElementById("cloudStatusBtn");
+      const dot = document.getElementById("cloudStatusDot");
+      const txt = document.getElementById("cloudStatusText");
+      const modalState = document.getElementById("cloudModalCurrentState");
+      const modalErr = document.getElementById("cloudModalError");
+      if (!btn || !dot || !txt) return;
+
+      if (status === "connected") {
+        isCloudConnected = true;
+        btn.className = "text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/30 transition flex items-center gap-1.5 cursor-pointer";
+        dot.className = "w-2 h-2 rounded-full bg-emerald-400 animate-pulse";
+        txt.textContent = "Nube Activa";
+        if (modalState) modalState.textContent = "Estado actual: Nube Activa (Sincronizando por ubicación)";
+        if (modalErr) { modalErr.textContent = ""; modalErr.classList.add("hidden"); }
+      } else if (status === "connecting") {
+        isCloudConnected = false;
+        btn.className = "text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/40 hover:bg-amber-500/30 transition flex items-center gap-1.5 cursor-pointer";
+        dot.className = "w-2 h-2 rounded-full bg-amber-400";
+        txt.textContent = "Conectando...";
+        if (modalState) modalState.textContent = "Estado actual: Conectando con Firebase...";
+        if (modalErr) { modalErr.textContent = ""; modalErr.classList.add("hidden"); }
+      } else {
+        isCloudConnected = false;
+        btn.className = "text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-700 text-slate-300 border border-slate-600 hover:bg-slate-600 transition flex items-center gap-1.5 cursor-pointer";
+        dot.className = "w-2 h-2 rounded-full bg-slate-400";
+        txt.textContent = "Modo Local";
+        if (modalState) modalState.textContent = "Estado actual: Modo Local (solo este dispositivo)";
+        if (modalErr) {
+          if (errorMsg) {
+            modalErr.textContent = "Aviso: " + errorMsg;
+            modalErr.classList.remove("hidden");
+          } else {
+            modalErr.textContent = "";
+            modalErr.classList.add("hidden");
+          }
+        }
+      }
+    };
+
+    async function syncLocationChange(locObj, deletedLocId = null) {
+      saveLocalOnly(locations);
+      updateSaveIndicator("Guardado", "emerald");
+      if (!isCloudConnected || isApplyingRemote) return;
+
+      if (deletedLocId && typeof window.deleteCloudLocation === "function") {
+        await window.deleteCloudLocation(deletedLocId);
+      } else if (locObj && typeof window.pushSingleCloudLocation === "function") {
+        await window.pushSingleCloudLocation(locObj);
+      }
+    }
+
+    function mergeItemLists(localItems, remoteItems, preferLocal = false) {
+      const map = new Map();
+      if (preferLocal) {
+        remoteItems.forEach(it => map.set(it.id, it));
+        localItems.forEach(it => map.set(it.id, it));
+      } else {
+        localItems.forEach(it => map.set(it.id, it));
+        remoteItems.forEach(it => map.set(it.id, it));
+      }
+      const ordered = [];
+      const seen = new Set();
+      localItems.forEach(it => {
+        if (map.has(it.id)) {
+          ordered.push(map.get(it.id));
+          seen.add(it.id);
+        }
+      });
+      remoteItems.forEach(it => {
+        if (!seen.has(it.id) && map.has(it.id)) {
+          ordered.push(map.get(it.id));
+          seen.add(it.id);
+        }
+      });
+      return ordered;
+    }
+
+    window.mergeCloudLocationsBatch = function(incomingLocs) {
+      if (!Array.isArray(incomingLocs) || incomingLocs.length === 0) return;
+      isApplyingRemote = true;
+      const mapById = new Map();
+      locations.forEach(l => {
+        if (!permanentlyDeletedLocIds.has(l.id)) {
+          mapById.set(l.id, normalizeLocation(l));
+        }
+      });
+
+      incomingLocs.forEach(rawLoc => {
+        const clean = normalizeLocation(rawLoc);
+        if (permanentlyDeletedLocIds.has(clean.id)) return;
+        const existing = mapById.get(clean.id);
+        if (!existing) {
+          mapById.set(clean.id, clean);
+        } else {
+          const lastLocalEdit = recentlyEditedLocTimestamps.get(clean.id) || 0;
+          const isCoolingDown = (Date.now() - lastLocalEdit) < 5000;
+          const localNewer = isCoolingDown || ((existing.updatedAt || 0) >= (clean.updatedAt || 0));
+          const mergedItems = mergeItemLists(existing.items, clean.items, localNewer);
+          mapById.set(clean.id, {
+            ...clean,
+            closed: localNewer ? existing.closed : clean.closed,
+            name: localNewer ? existing.name : clean.name,
+            items: mergedItems,
+            updatedAt: Math.max(existing.updatedAt || 0, clean.updatedAt || 0)
+          });
+        }
+      });
+
+      locations = Array.from(mapById.values());
+      saveLocalOnly(locations);
+      renderApp();
+      updateSaveIndicator("Sincronizado", "sky");
+      isApplyingRemote = false;
+    };
+
+    window.applyRemoteLocationDoc = function(remoteLoc, isRemoved = false) {
+      if (!remoteLoc || !remoteLoc.id) return;
+      if (!isRemoved && permanentlyDeletedLocIds.has(remoteLoc.id)) return;
+
+      isApplyingRemote = true;
+      if (isRemoved) {
+        markLocationAsDeleted(remoteLoc.id);
+        locations = locations.filter(l => l.id !== remoteLoc.id);
+      } else {
+        const cleanRemote = normalizeLocation(remoteLoc);
+        const idx = locations.findIndex(l => l.id === cleanRemote.id);
+        if (idx >= 0) {
+          const localLoc = locations[idx];
+          const lastLocalEdit = recentlyEditedLocTimestamps.get(cleanRemote.id) || 0;
+          const isCoolingDown = (Date.now() - lastLocalEdit) < 5000;
+          const localNewer = isCoolingDown || ((localLoc.updatedAt || 0) >= (cleanRemote.updatedAt || 0));
+          const mergedItems = mergeItemLists(localLoc.items, cleanRemote.items, localNewer);
+          locations[idx] = {
+            ...cleanRemote,
+            closed: localNewer ? localLoc.closed : cleanRemote.closed,
+            name: localNewer ? localLoc.name : cleanRemote.name,
+            items: mergedItems,
+            updatedAt: Math.max(localLoc.updatedAt || 0, cleanRemote.updatedAt || 0)
+          };
+        } else {
+          locations.unshift(cleanRemote);
+        }
+      }
+      saveLocalOnly(locations);
+      renderApp();
+      updateSaveIndicator("Sincronizado", "sky");
+      isApplyingRemote = false;
+    };
+
+    window.getCurrentLocations = function() {
+      return locations;
+    };
+
+    window.renderGlobalSearch = function() {
+      const input = document.getElementById("globalItemSearchInput");
+      const box = document.getElementById("globalSearchResults");
+      const clearBtn = document.getElementById("clearGlobalSearchBtn");
+      if (!input || !box) return;
+
+      const q = input.value.trim().toLowerCase();
+      if (!q) {
+        box.innerHTML = "";
+        box.classList.add("hidden");
+        if (clearBtn) clearBtn.classList.add("hidden");
+        return;
+      }
+
+      if (clearBtn) clearBtn.classList.remove("hidden");
+
+      const globalCounts = getGlobalRefCounts(locations);
+      const matches = [];
+      locations.forEach(loc => {
+        const items = Array.isArray(loc.items) ? loc.items : [];
+        items.forEach(it => {
+          const refMatch = String(it.ref || "").toLowerCase().includes(q);
+          const barMatch = String(it.barcode || "").toLowerCase().includes(q);
+          const descMatch = String(it.desc || "").toLowerCase().includes(q);
+          if (refMatch || barMatch || descMatch) {
+            const doz = Number(it.dozens) || 0;
+            const uds = Number(it.units) || 0;
+            const isRepeated = (globalCounts.get(normalizeRefKey(it.ref)) || 0) >= 2;
+            matches.push({
+              locId: loc.id,
+              locName: loc.name,
+              locClosed: loc.closed,
+              ref: it.ref,
+              barcode: it.barcode,
+              desc: it.desc,
+              dozens: doz,
+              units: uds,
+              total: (doz * 12) + uds,
+              isRepeated
+            });
+          }
+        });
+      });
+
+      box.classList.remove("hidden");
+
+      if (matches.length === 0) {
+        box.innerHTML = `
+          <div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 font-medium">
+            No se encontraron prendas con la referencia o código de barras "<strong>${escapeHtml(input.value.trim())}</strong>" en ninguna ubicación.
+          </div>
+        `;
+        return;
+      }
+
+      const totalFoundPieces = matches.reduce((acc, m) => acc + m.total, 0);
+
+      box.innerHTML = `
+        <div class="p-3.5 rounded-xl bg-indigo-50/70 border border-indigo-200 space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span class="font-bold text-indigo-950">
+              Resultados encontrados: ${matches.length} línea(s) • Total: <span class="text-emerald-700">${totalFoundPieces} prendas</span>
+            </span>
+            <span class="text-indigo-700">Ubicación exacta de cada coincidencia:</span>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-2 max-h-72 overflow-y-auto pr-1">
+            ${matches.map(m => `
+              <div class="p-2.5 rounded-lg ${m.isRepeated ? "bg-orange-50/95 border border-orange-300" : "bg-white border border-slate-200"} flex items-center justify-between gap-2 shadow-2xs">
+                <div class="min-w-0">
+                  <div class="flex items-center gap-1.5 flex-wrap">
+                    <span class="text-xs font-extrabold text-slate-900">${escapeHtml(m.ref)}</span>
+                    ${m.isRepeated ? `<span class="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-orange-200 text-orange-950">repetida</span>` : ""}
+                    ${m.barcode ? `<span class="text-[11px] font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">${escapeHtml(m.barcode)}</span>` : ""}
+                  </div>
+                  <p class="text-[11px] text-slate-500 truncate">${escapeHtml(m.desc || "Sin detalle")}</p>
+                  <p class="text-[11px] font-bold text-indigo-700 mt-0.5">
+                    📍 Ubicación: <span class="underline">${escapeHtml(m.locName)}</span>
+                    <span class="text-[10px] font-semibold text-slate-400">(${m.locClosed ? "Cerrada" : "Abierta"})</span>
+                  </p>
+                </div>
+                <div class="text-right shrink-0">
+                  <span class="block text-xs font-extrabold text-emerald-700">${m.total} uds</span>
+                  <span class="block text-[10px] text-slate-500">${m.dozens} doc • ${m.units} ud</span>
+                  <button type="button" onclick="jumpToLocation('${m.locId}')" class="mt-1 text-[10px] font-bold text-indigo-600 hover:underline cursor-pointer">
+                    Ver ubicación →
+                  </button>
+                </div>
+              </div>
+            `).join("")}
+          </div>
+        </div>
+      `;
+    };
+
+    window.clearGlobalSearch = function() {
+      const input = document.getElementById("globalItemSearchInput");
+      if (input) input.value = "";
+      renderGlobalSearch();
+    };
+
+    window.jumpToLocation = function(locId) {
+      const loc = locations.find(l => l.id === locId);
+      if (!loc) return;
+      renderApp();
+      const el = document.getElementById(`loc_card_${locId}`);
+      if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
+    };
+
+    window.toggleDuplicatesFilter = function(locId) {
+      onlyDuplicatesFilter[locId] = !onlyDuplicatesFilter[locId];
+      renderApp();
+    };
+
+    window.handleCreateLocation = async function(e) {
+      e.preventDefault();
+      const input = document.getElementById("newLocationInput");
+      const name = input.value.trim();
+      if (!name) return;
+
+      const now = Date.now();
+      const newLoc = normalizeLocation({
+        id: "loc_" + now + "_" + Math.random().toString(36).slice(2, 6),
+        name,
+        closed: false,
+        createdAt: now,
+        updatedAt: now,
+        items: []
+      });
+      recentlyEditedLocTimestamps.set(newLoc.id, now);
+      locations.unshift(newLoc);
+      visibleLimits[newLoc.id] = PAGE_SIZE;
+      input.value = "";
+      renderApp();
+      await syncLocationChange(newLoc);
+    };
+
+    window.toggleLocation = async function(locId) {
+      const loc = locations.find(l => l.id === locId);
+      if (!loc) return;
+      loc.closed = !loc.closed;
+      loc.updatedAt = Date.now();
+      recentlyEditedLocTimestamps.set(loc.id, loc.updatedAt);
+      renderApp();
+      await syncLocationChange(loc);
+    };
+
+    window.toggleAllLocations = async function(closedState) {
+      const now = Date.now();
+      locations.forEach(l => {
+        l.closed = closedState;
+        l.updatedAt = now;
+        recentlyEditedLocTimestamps.set(l.id, now);
+      });
+      saveLocalOnly(locations);
+      updateSaveIndicator("Guardado", "emerald");
+      renderApp();
+      if (isCloudConnected && !isApplyingRemote && typeof window.pushAllCloudLocations === "function") {
+        await window.pushAllCloudLocations(locations);
+      }
+    };
+
+    window.renameLocation = function(locId) {
+      requirePin(PIN_EDIT_DELETE, "PIN de Edición (456)", "Ingresa el PIN 456 para renombrar esta ubicación.", async () => {
+        const loc = locations.find(l => l.id === locId);
+        if (!loc) return;
+        const newName = prompt("Nuevo nombre para la ubicación:", loc.name);
+        if (newName && newName.trim()) {
+          loc.name = newName.trim();
+          loc.updatedAt = Date.now();
+          recentlyEditedLocTimestamps.set(loc.id, loc.updatedAt);
+          renderApp();
+          await syncLocationChange(loc);
+        }
+      });
+    };
+
+    window.deleteLocation = function(locId) {
+      requirePin(PIN_EDIT_DELETE, "PIN de Eliminación (456)", "Ingresa el PIN 456 para eliminar esta ubicación.", async () => {
+        const loc = locations.find(l => l.id === locId);
+        if (!loc) return;
+        markLocationAsDeleted(locId);
+        locations = locations.filter(l => l.id !== locId);
+        saveLocalOnly(locations);
+        renderApp();
+        await syncLocationChange(null, locId);
+      });
+    };
+
+    window.updateLivePreview = function(locId) {
+      const doz = parseInt(document.getElementById(`doz_${locId}`)?.value || "0", 10) || 0;
+      const uds = parseInt(document.getElementById(`uds_${locId}`)?.value || "0", 10) || 0;
+      const badge = document.getElementById(`preview_${locId}`);
+      if (badge) badge.textContent = (doz * 12) + uds;
+    };
+
+    window.handleAddItem = async function(e, locId) {
+      e.preventDefault();
+      const loc = locations.find(l => l.id === locId);
+      if (!loc || loc.closed) return;
+
+      const refInput = document.getElementById(`ref_${locId}`);
+      const barcodeInput = document.getElementById(`barcode_${locId}`);
+      const descInput = document.getElementById(`desc_${locId}`);
+      const dozInput = document.getElementById(`doz_${locId}`);
+      const udsInput = document.getElementById(`uds_${locId}`);
+
+      const ref = normalizeRefKey(refInput.value);
+      const barcode = (barcodeInput?.value || "").trim();
+      const desc = descInput.value.trim();
+      const dozens = Math.max(0, parseInt(dozInput.value || "0", 10) || 0);
+      const units = Math.max(0, parseInt(udsInput.value || "0", 10) || 0);
+
+      if (!ref) return;
+      if (dozens === 0 && units === 0) {
+        alert("Ingresa al menos 1 docena o 1 unidad.");
+        return;
+      }
+
+      loc.items.unshift({
+        id: "itm_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
+        ref,
+        barcode,
+        desc,
+        dozens,
+        units,
+        updatedAtLabel: formatNowDate()
+      });
+      loc.updatedAt = Date.now();
+      recentlyEditedLocTimestamps.set(loc.id, loc.updatedAt);
+
+      refInput.value = "";
+      if (barcodeInput) barcodeInput.value = "";
+      descInput.value = "";
+      dozInput.value = "0";
+      udsInput.value = "0";
+      updateLivePreview(locId);
+      refInput.focus();
+
+      renderApp();
+      await syncLocationChange(loc);
+    };
+
+    window.startEditItem = function(locId, itemId) {
+      requirePin(PIN_EDIT_DELETE, "PIN de Edición (456)", "Ingresa el PIN 456 para editar este registro.", () => {
+        editingItem = { locId, itemId };
+        renderApp();
+      });
+    };
+
+    window.cancelEditItem = function() {
+      editingItem = null;
+      renderApp();
+    };
+
+    window.saveEditItem = async function(locId, itemId) {
+      const loc = locations.find(l => l.id === locId);
+      if (!loc) return;
+      const item = loc.items.find(i => i.id === itemId);
+      if (!item) return;
+
+      const ref = normalizeRefKey(document.getElementById(`edit_ref_${itemId}`).value);
+      const barcode = (document.getElementById(`edit_barcode_${itemId}`)?.value || "").trim();
+      const desc = document.getElementById(`edit_desc_${itemId}`).value.trim();
+      const dozens = Math.max(0, parseInt(document.getElementById(`edit_doz_${itemId}`).value || "0", 10) || 0);
+      const units = Math.max(0, parseInt(document.getElementById(`edit_uds_${itemId}`).value || "0", 10) || 0);
+
+      if (!ref) return;
+      item.ref = ref;
+      item.barcode = barcode;
+      item.desc = desc;
+      item.dozens = dozens;
+      item.units = units;
+      item.updatedAtLabel = formatNowDate();
+      loc.updatedAt = Date.now();
+      recentlyEditedLocTimestamps.set(loc.id, loc.updatedAt);
+
+      editingItem = null;
+      renderApp();
+      await syncLocationChange(loc);
+    };
+
+    window.deleteItem = function(locId, itemId) {
+      requirePin(PIN_EDIT_DELETE, "PIN de Eliminación (456)", "Ingresa el PIN 456 para eliminar este registro.", async () => {
+        const loc = locations.find(l => l.id === locId);
+        if (!loc) return;
+        loc.items = loc.items.filter(i => i.id !== itemId);
+        loc.updatedAt = Date.now();
+        recentlyEditedLocTimestamps.set(loc.id, loc.updatedAt);
+        renderApp();
+        await syncLocationChange(loc);
+      });
+    };
+
+    window.loadMoreItems = function(locId) {
+      visibleLimits[locId] = (visibleLimits[locId] || PAGE_SIZE) + PAGE_SIZE;
+      renderApp();
+    };
+
+    window.exportLocationExcel = function(locId) {
+      if (typeof XLSX === "undefined") {
+        alert("No se cargó la librería de Excel. Revisa tu conexión a internet.");
+        return;
+      }
+      const loc = locations.find(l => l.id === locId);
+      if (!loc) return;
+      const rows = loc.items.map((item, idx) => ({
+        "N°": idx + 1,
+        "Ubicación": loc.name,
+        "Referencia": item.ref,
+        "Código de Barras": item.barcode || "",
+        "Detalle / Talla / Color": item.desc || "",
+        "Docenas": item.dozens,
+        "Unidades Sueltas": item.units,
+        "Total Prendas": (item.dozens * 12) + item.units,
+        "Última Fecha": item.updatedAtLabel || ""
+      }));
+      if (rows.length === 0) {
+        alert("Esta ubicación no tiene prendas registradas para exportar.");
+        return;
+      }
+      const ws = XLSX.utils.json_to_sheet(rows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, (loc.name || "Ubicacion").slice(0, 30));
+      const safeName = (loc.name || "Ubicacion").replace(/[^a-zA-Z0-9_-]/g, "_");
+      XLSX.writeFile(wb, `Inventario_${safeName}.xlsx`);
+    };
+
+    window.exportAllExcel = function() {
+      if (typeof XLSX === "undefined") {
+        alert("No se cargó la librería de Excel. Revisa tu conexión a internet.");
+        return;
+      }
+      const rows = [];
+      let counter = 1;
+      locations.forEach(loc => {
+        loc.items.forEach(item => {
+          rows.push({
+            "N°": counter++,
+            "Ubicación": loc.name,
+            "Estado Ubicación": loc.closed ? "Cerrada" : "Abierta",
+            "Referencia": item.ref,
+            "Código de Barras": item.barcode || "",
+            "Detalle / Talla / Color": item.desc || "",
+            "Docenas": item.dozens,
+            "Unidades Sueltas": item.units,
+            "Total Prendas": (item.dozens * 12) + item.units,
+            "Última Fecha": item.updatedAtLabel || ""
+          });
+        });
+      });
+      if (rows.length === 0) {
+        alert("No hay registros en el inventario para exportar.");
+        return;
+      }
+      const ws = XLSX.utils.json_to_sheet(rows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, "Inventario_General");
+      const now = new Date();
+      const stamp = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,"0")}-${String(now.getDate()).padStart(2,"0")}`;
+      XLSX.writeFile(wb, `Inventarios_MN_Completo_${stamp}.xlsx`);
+    };
+
+    window.openDataModal = function() {
+      document.getElementById("dataModal").classList.remove("hidden");
+      document.getElementById("dataModal").classList.add("flex");
+    };
+
+    window.closeDataModal = function() {
+      document.getElementById("dataModal").classList.add("hidden");
+      document.getElementById("dataModal").classList.remove("flex");
+    };
+
+    window.downloadBackup = function() {
+      const now = new Date();
+      const stamp = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,"0")}-${String(now.getDate()).padStart(2,"0")}_${String(now.getHours()).padStart(2,"0")}-${String(now.getMinutes()).padStart(2,"0")}`;
+      const blob = new Blob([JSON.stringify({ app: "Inventarios MN", exportedAt: now.toISOString(), locations }, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `Respaldo_Inventarios_MN_${stamp}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    };
+
+    window.restoreBackup = async function(e) {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = async function(evt) {
+        try {
+          const parsed = JSON.parse(evt.target.result);
+          const restored = Array.isArray(parsed) ? parsed : parsed.locations;
+          if (!Array.isArray(restored)) throw new Error("Formato inválido");
+          if (confirm(`Se restaurarán ${restored.length} ubicaciones. ¿Continuar?`)) {
+            const now = Date.now();
+            locations = restored.map(l => {
+              const norm = normalizeLocation({ ...l, updatedAt: now });
+              permanentlyDeletedLocIds.delete(norm.id);
+              recentlyEditedLocTimestamps.set(norm.id, now);
+              return norm;
+            });
+            try { localStorage.setItem(DELETED_IDS_KEY, JSON.stringify(Array.from(permanentlyDeletedLocIds))); } catch (ex) {}
+            saveLocalOnly(locations);
+            updateSaveIndicator("Guardado", "emerald");
+            renderApp();
+            closeDataModal();
+            if (isCloudConnected && typeof window.replaceAllCloudLocations === "function") {
+              await window.replaceAllCloudLocations(locations);
+            }
+          }
+        } catch (err) {
+          alert("El archivo seleccionado no es un respaldo válido.");
+        }
+      };
+      reader.readAsText(file);
+      e.target.value = "";
+    };
+
+    window.clearAllInventory = async function() {
+      const pwd = document.getElementById("clearPasswordInput").value.trim();
+      if (pwd !== PIN_EDIT_DELETE) {
+        alert("Clave incorrecta. Ingresa 456 para vaciar el inventario.");
+        return;
+      }
+      if (confirm("¿Seguro que deseas borrar TODAS las ubicaciones y prendas?")) {
+        locations.forEach(l => markLocationAsDeleted(l.id));
+        locations = [];
+        document.getElementById("clearPasswordInput").value = "";
+        saveLocalOnly(locations);
+        updateSaveIndicator("Guardado", "emerald");
+        renderApp();
+        closeDataModal();
+        if (isCloudConnected && typeof window.clearAllCloudLocations === "function") {
+          await window.clearAllCloudLocations();
+        }
+      }
+    };
+
+    window.requestCloudModal = function() {
+      requirePin(PIN_CLOUD, "Acceso a Nube Activa", "Ingresa tu clave de configuración para ver o modificar la nube.", () => {
+        openCloudModal();
+      });
+    };
+
+    window.openCloudModal = function() {
+      const cfg = getSavedCloudConfig() || DEFAULT_CLOUD_CONFIG;
+      document.getElementById("fbApiKey").value = cfg.apiKey || "";
+      document.getElementById("fbProjectId").value = cfg.projectId || "";
+      document.getElementById("fbRoomCode").value = cfg.roomCode || "inventarios-mn";
+      document.getElementById("fbAuthDomain").value = cfg.authDomain || "";
+      document.getElementById("fbAppId").value = cfg.appId || "";
+      document.getElementById("cloudModal").classList.remove("hidden");
+      document.getElementById("cloudModal").classList.add("flex");
+    };
+
+    window.closeCloudModal = function() {
+      document.getElementById("cloudModal").classList.add("hidden");
+      document.getElementById("cloudModal").classList.remove("flex");
+    };
+
+    window.saveCloudConfig = function(e) {
+      e.preventDefault();
+      const cfg = {
+        apiKey: document.getElementById("fbApiKey").value.trim(),
+        projectId: document.getElementById("fbProjectId").value.trim(),
+        roomCode: document.getElementById("fbRoomCode").value.trim() || "inventarios-mn",
+        authDomain: document.getElementById("fbAuthDomain").value.trim(),
+        appId: document.getElementById("fbAppId").value.trim()
+      };
+      localStorage.setItem(CLOUD_CFG_KEY, JSON.stringify(cfg));
+      if (typeof window.startFirebaseSync === "function") {
+        window.startFirebaseSync(cfg);
+      }
+      closeCloudModal();
+    };
+
+    window.disconnectCloud = function() {
+      localStorage.setItem(CLOUD_CFG_KEY, JSON.stringify({ disabled: true }));
+      if (typeof window.stopFirebaseSync === "function") {
+        window.stopFirebaseSync();
+      }
+      updateCloudBadge("local");
+      closeCloudModal();
+    };
+
+    window.renderApp = function() {
+      try {
+        const container = document.getElementById("locationsContainer");
+        if (!container) return;
+        const locQuery = (document.getElementById("searchLocationsInput")?.value || "").toLowerCase().trim();
+
+        const globalRefCounts = getGlobalRefCounts(locations);
+
+        let totalLines = 0;
+        let totalDozens = 0;
+        let totalPieces = 0;
+
+        locations.forEach(loc => {
+          const items = Array.isArray(loc.items) ? loc.items : [];
+          totalLines += items.length;
+          items.forEach(it => {
+            totalDozens += Number(it.dozens) || 0;
+            totalPieces += ((Number(it.dozens) || 0) * 12) + (Number(it.units) || 0);
+          });
+        });
+
+        document.getElementById("statLocations").textContent = locations.length;
+        document.getElementById("statLines").textContent = totalLines;
+        document.getElementById("statDozens").textContent = totalDozens;
+        document.getElementById("statPieces").textContent = totalPieces;
+
+        const filteredLocations = locations.filter(l => String(l.name || "").toLowerCase().includes(locQuery));
+
+        if (filteredLocations.length === 0) {
+          container.innerHTML = `
+            <div class="bg-white rounded-xl p-10 text-center border border-slate-200/80 shadow-sm">
+              <p class="text-slate-500 text-sm">No hay ubicaciones creadas aún. Crea tu primera ubicación arriba para comenzar a contar.</p>
+            </div>
+          `;
+          renderGlobalSearch();
+          return;
+        }
+
+        container.innerHTML = filteredLocations.map(loc => {
+          const items = Array.isArray(loc.items) ? loc.items : [];
+          const locDozens = items.reduce((acc, i) => acc + (Number(i.dozens) || 0), 0);
+          const locUnits = items.reduce((acc, i) => acc + (Number(i.units) || 0), 0);
+          const locTotalPieces = (locDozens * 12) + locUnits;
+
+          const repeatedRefsSet = new Set();
+          let repeatedLinesCount = 0;
+          items.forEach(it => {
+            const key = normalizeRefKey(it.ref);
+            if (key && (globalRefCounts.get(key) || 0) >= 2) {
+              repeatedRefsSet.add(key);
+              repeatedLinesCount += 1;
+            }
+          });
+          const repeatedRefsCount = repeatedRefsSet.size;
+
+          if (repeatedRefsCount === 0 && onlyDuplicatesFilter[loc.id]) {
+            onlyDuplicatesFilter[loc.id] = false;
+          }
+          const showOnlyDupes = Boolean(onlyDuplicatesFilter[loc.id]);
+
+          const indexedItems = items.map((item, originalIdx) => ({ item, originalIdx }));
+          const workingItems = showOnlyDupes
+            ? indexedItems.filter(({ item }) => (globalRefCounts.get(normalizeRefKey(item.ref)) || 0) >= 2)
+            : indexedItems;
+
+          const limit = visibleLimits[loc.id] || PAGE_SIZE;
+          const visibleItems = workingItems.slice(0, limit);
+          const remaining = workingItems.length - visibleItems.length;
+
+          return `
+            <article id="loc_card_${loc.id}" class="bg-white rounded-2xl shadow-sm border ${loc.closed ? "border-amber-300/80" : "border-slate-200/80"} overflow-hidden">
+              <div class="p-4 bg-slate-50/80 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-3">
+                <div class="flex items-center gap-3 cursor-pointer" onclick="toggleLocation('${loc.id}')">
+                  <button type="button" class="w-8 h-8 rounded-lg ${loc.closed ? "bg-amber-100 text-amber-700" : "bg-indigo-600 text-white"} flex items-center justify-center font-bold text-sm transition">
+                    ${loc.closed ? "▶" : "▼"}
+                  </button>
+                  <div>
+                    <div class="flex items-center gap-2 flex-wrap">
+                      <h2 class="text-base font-bold text-slate-900">${escapeHtml(loc.name)}</h2>
+                      <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full ${loc.closed ? "bg-amber-100 text-amber-800" : "bg-indigo-100 text-indigo-700"}">
+                        ${loc.closed ? "Cerrada" : "Abierta"}
+                      </span>
+                      ${repeatedRefsCount > 0 ? `
+                        <span class="text-xs font-extrabold px-2.5 py-0.5 rounded-full bg-orange-200 text-orange-950 border border-orange-400">
+                          ${repeatedRefsCount} ref(s) repetida (${repeatedLinesCount} líneas)
+                        </span>
+                      ` : ""}
+                    </div>
+                    <p class="text-xs text-slate-500 mt-0.5">
+                      <strong>${items.length}</strong> líneas •
+                      <strong class="text-amber-700">${locDozens}</strong> docenas •
+                      <strong>${locUnits}</strong> uds sueltas •
+                      <span class="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 font-bold">Total: ${locTotalPieces} prendas</span>
+                    </p>
+                  </div>
+                </div>
+
+                <div class="flex items-center gap-2 flex-wrap">
+                  <button type="button" onclick="exportLocationExcel('${loc.id}')" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold transition cursor-pointer">
+                    📊 Exportar Excel
+                  </button>
+                  <button type="button" onclick="renameLocation('${loc.id}')" title="Renombrar ubicación" class="p-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-slate-600 text-xs cursor-pointer">
+                    ✏️
+                  </button>
+                  <button type="button" onclick="toggleLocation('${loc.id}')" class="px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 text-xs font-semibold transition cursor-pointer">
+                    ${loc.closed ? "🔓 Abrir" : "🔒 Cerrar"}
+                  </button>
+                  <button type="button" onclick="deleteLocation('${loc.id}')" title="Eliminar ubicación" class="p-1.5 rounded-lg bg-white border border-rose-200 hover:bg-rose-50 text-rose-600 text-xs cursor-pointer">
+                    🗑️
+                  </button>
+                </div>
+              </div>
+
+              ${loc.closed ? `
+                <div class="px-4 py-2.5 bg-amber-50/70 text-amber-800 text-xs flex items-center justify-between">
+                  <span>🔒 Ubicación cerrada para evitar cambios accidentales.</span>
+                  <button type="button" onclick="toggleLocation('${loc.id}')" class="underline font-semibold cursor-pointer">Reabrir ubicación</button>
+                </div>
+              ` : `
+                <div class="p-4 border-b border-slate-100 bg-white">
+                  <form onsubmit="handleAddItem(event, '${loc.id}')" class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+                    <div class="sm:col-span-2">
+                      <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1">Referencia *</label>
+                      <input id="ref_${loc.id}" type="text" required placeholder="Ej. CAM-102"
+                        class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm uppercase focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                    </div>
+                    <div class="sm:col-span-3">
+                      <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1">Cód. Barras (Opc.)</label>
+                      <input id="barcode_${loc.id}" type="text" placeholder="Ej. 7701234567890"
+                        class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm font-mono focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                    </div>
+                    <div class="sm:col-span-3">
+                      <label class="block text-[11px] font-bold uppercase text-slate-500 mb-1">Detalle / Talla / Color</label>
+                      <input id="desc_${loc.id}" type="text" placeholder="Ej. Azul Talla M"
+                        class="w-full px-3 py-2 rounded-lg border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                    </div>
+                    <div class="grid grid-cols-2 gap-1.5 sm:col-span-2">
+                      <div>
+                        <label class="block text-[11px] font-bold uppercase text-amber-700 mb-1">Docenas</label>
+                        <input id="doz_${loc.id}" type="number" min="0" value="0" oninput="updateLivePreview('${loc.id}')"
+                          class="w-full px-2 py-2 rounded-lg border border-slate-300 text-sm font-semibold text-center focus:outline-none focus:ring-2 focus:ring-amber-500" />
+                      </div>
+                      <div>
+                        <label class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Unidades</label>
+                        <input id="uds_${loc.id}" type="number" min="0" value="0" oninput="updateLivePreview('${loc.id}')"
+                          class="w-full px-2 py-2 rounded-lg border border-slate-300 text-sm font-semibold text-center focus:outline-none focus:ring-2 focus:ring-indigo-500" />
+                      </div>
+                    </div>
+                    <div class="sm:col-span-2 flex items-center gap-1.5">
+                      <div class="px-2 py-1.5 rounded-lg bg-emerald-50 border border-emerald-200 text-center shrink-0">
+                        <span class="block text-[9px] font-bold uppercase text-emerald-700">Total</span>
+                        <span id="preview_${loc.id}" class="text-sm font-extrabold text-emerald-800">0</span>
+                      </div>
+                      <button type="submit" class="flex-1 py-2.5 px-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold transition cursor-pointer">
+                        + Agregar
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              `}
+
+              <div class="p-4 space-y-3">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <span class="text-xs text-slate-400">
+                    Mostrando <strong>${visibleItems.length}</strong> de <strong>${workingItems.length}</strong> líneas
+                    ${showOnlyDupes ? `(filtradas por repetidas de ${items.length} totales)` : ""}
+                  </span>
+                  ${repeatedRefsCount > 0 ? `
+                    <button type="button" onclick="toggleDuplicatesFilter('${loc.id}')"
+                      class="px-2.5 py-1 rounded-lg text-xs font-bold border transition cursor-pointer ${showOnlyDupes
+                        ? "bg-orange-600 text-white border-orange-600 hover:bg-orange-500"
+                        : "bg-orange-50 text-orange-800 border-orange-300 hover:bg-orange-100"}">
+                      ${showOnlyDupes ? "📋 Ver todas las líneas" : `Ver solo repetidas (${repeatedLinesCount})`}
+                    </button>
+                  ` : ""}
+                </div>
+
+                ${visibleItems.length === 0 ? `
+                  <p class="text-center text-xs text-slate-400 py-6">No hay prendas registradas en esta ubicación.</p>
+                ` : `
+                  <div class="overflow-x-auto">
+                    <table class="w-full text-left border-collapse text-sm">
+                      <thead>
+                        <tr class="border-b border-slate-200 text-[11px] font-bold uppercase text-slate-400">
+                          <th class="py-2 px-2">#</th>
+                          <th class="py-2 px-2">Referencia</th>
+                          <th class="py-2 px-2">Código de Barras</th>
+                          <th class="py-2 px-2">Detalle / Talla / Color</th>
+                          <th class="py-2 px-2 text-center">Docenas</th>
+                          <th class="py-2 px-2 text-center">Unidades</th>
+                          <th class="py-2 px-2 text-right">Total Prendas</th>
+                          ${loc.closed ? "" : `<th class="py-2 px-2 text-right">Acciones</th>`}
+                        </tr>
+                      </thead>
+                      <tbody class="divide-y divide-slate-100">
+                        ${visibleItems.map(({ item, originalIdx }) => {
+                          const isEditing = editingItem && editingItem.locId === loc.id && editingItem.itemId === item.id;
+                          const doz = Number(item.dozens) || 0;
+                          const uds = Number(item.units) || 0;
+                          const rowTotal = (doz * 12) + uds;
+                          const isRepeated = (globalRefCounts.get(normalizeRefKey(item.ref)) || 0) >= 2;
+
+                          if (isEditing && !loc.closed) {
+                            return `
+                              <tr class="bg-indigo-50/60">
+                                <td class="py-2 px-2 text-xs text-slate-400">${originalIdx + 1}</td>
+                                <td class="py-2 px-2"><input id="edit_ref_${item.id}" type="text" value="${escapeHtml(item.ref)}" class="w-full px-2 py-1 rounded border border-indigo-300 text-xs uppercase font-bold" /></td>
+                                <td class="py-2 px-2"><input id="edit_barcode_${item.id}" type="text" value="${escapeHtml(item.barcode || "")}" placeholder="Opcional" class="w-full px-2 py-1 rounded border border-indigo-300 text-xs font-mono" /></td>
+                                <td class="py-2 px-2"><input id="edit_desc_${item.id}" type="text" value="${escapeHtml(item.desc || "")}" class="w-full px-2 py-1 rounded border border-indigo-300 text-xs" /></td>
+                                <td class="py-2 px-2"><input id="edit_doz_${item.id}" type="number" min="0" value="${doz}" class="w-16 mx-auto block px-2 py-1 rounded border border-indigo-300 text-xs text-center font-bold" /></td>
+                                <td class="py-2 px-2"><input id="edit_uds_${item.id}" type="number" min="0" value="${uds}" class="w-16 mx-auto block px-2 py-1 rounded border border-indigo-300 text-xs text-center font-bold" /></td>
+                                <td class="py-2 px-2 text-right font-bold text-emerald-700">${rowTotal}</td>
+                                <td class="py-2 px-2 text-right space-x-1 whitespace-nowrap">
+                                  <button type="button" onclick="saveEditItem('${loc.id}', '${item.id}')" class="px-2 py-1 rounded bg-emerald-600 text-white text-xs font-semibold cursor-pointer">Guardar</button>
+                                  <button type="button" onclick="cancelEditItem()" class="px-2 py-1 rounded bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer">Cancelar</button>
+                                </td>
+                              </tr>
+                            `;
+                          }
+
+                          return `
+                            <tr class="${isRepeated ? "bg-orange-50/90 hover:bg-orange-100/75" : "hover:bg-slate-50/80"}">
+                              <td class="py-2.5 px-2 text-xs ${isRepeated ? "font-bold text-orange-700 border-l-4 border-orange-500" : "text-slate-400"}">${originalIdx + 1}</td>
+                              <td class="py-2.5 px-2">
+                                <div class="flex items-center gap-1.5 flex-wrap">
+                                  <span class="font-bold text-slate-900">${escapeHtml(item.ref)}</span>
+                                  ${isRepeated ? `
+                                    <span class="inline-flex items-center text-xs font-extrabold px-2 py-0.5 rounded-full bg-orange-200 text-orange-950 border border-orange-400 whitespace-nowrap">
+                                      repetida
+                                    </span>
+                                  ` : ""}
+                                </div>
+                              </td>
+                              <td class="py-2.5 px-2 font-mono text-xs text-slate-600">${item.barcode ? escapeHtml(item.barcode) : "—"}</td>
+                              <td class="py-2.5 pl-2 pr-1 text-slate-600">
+                                <div class="flex items-center justify-end gap-2">
+                                  <span class="truncate mr-auto">${escapeHtml(item.desc || "—")}</span>
+                                  ${item.updatedAtLabel ? `<span class="text-[10px] text-slate-400/75 whitespace-nowrap shrink-0">${escapeHtml(item.updatedAtLabel)}</span>` : ""}
+                                </div>
+                              </td>
+                              <td class="py-2.5 px-2 text-center font-bold text-amber-700">${doz}</td>
+                              <td class="py-2.5 px-2 text-center font-semibold text-slate-700">${uds}</td>
+                              <td class="py-2.5 px-2 text-right font-extrabold text-emerald-700">${rowTotal}</td>
+                              ${loc.closed ? "" : `
+                                <td class="py-2.5 px-2 text-right space-x-1 whitespace-nowrap">
+                                  <button type="button" onclick="startEditItem('${loc.id}', '${item.id}')" title="Editar" class="p-1.5 rounded hover:bg-slate-200 text-slate-600 text-xs cursor-pointer">✏️</button>
+                                  <button type="button" onclick="deleteItem('${loc.id}', '${item.id}')" title="Eliminar" class="p-1.5 rounded hover:bg-rose-100 text-rose-600 text-xs cursor-pointer">🗑️</button>
+                                </td>
+                              `}
+                            </tr>
+                          `;
+                        }).join("")}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  ${remaining > 0 ? `
+                    <div class="pt-2 text-center">
+                      <button type="button" onclick="loadMoreItems('${loc.id}')" class="px-4 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition cursor-pointer">
+                        ⬇️ Cargar más (${Math.min(PAGE_SIZE, remaining)} de ${remaining} restantes)
+                      </button>
+                    </div>
+                  ` : ""}
+                `}
+              </div>
+            </article>
+          `;
+        }).join("");
+
+        renderGlobalSearch();
+      } catch (err) {
+        console.error("Error al renderizar:", err);
+      }
+    };
+
+    function setupPwa() {
+      try {
+        window.addEventListener("beforeinstallprompt", (e) => {
+          e.preventDefault();
+          deferredPrompt = e;
+          const btn = document.getElementById("installAppBtn");
+          if (btn) btn.classList.remove("hidden");
+        });
+      } catch (e) {}
+    }
+
+    window.triggerPwaInstall = async function() {
+      if (!deferredPrompt) return;
+      deferredPrompt.prompt();
+      await deferredPrompt.userChoice;
+      deferredPrompt = null;
+      document.getElementById("installAppBtn")?.classList.add("hidden");
+    };
+
+    locations = loadLocalData();
+    setupPwa();
+    renderApp();
+  </script>
+
+  <!-- Sincronización con Firebase por Ubicación + Bloques (Chunks) de 40 ítems -->
+  <script type="module">
+    import { initializeApp, getApps } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import { getFirestore, collection, doc, getDoc, setDoc, deleteDoc, getDocs, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+    const CHUNK_SIZE = 40;
+    let db = null;
+    let unsubscribeLocations = null;
+    let activeCfg = null;
+    let connectTimeout = null;
+    let hasReceivedInitialSnapshot = false;
+
+    function getRoomId(cfg) {
+      return ((cfg && cfg.roomCode) || "inventarios-mn").trim().replace(/[^a-zA-Z0-9_-]/g, "_");
+    }
+
+    function getRoomDocRef(cfg) {
+      return doc(db, "inventarios_mn_rooms", getRoomId(cfg));
+    }
+
+    function getLocationsColRef(cfg) {
+      return collection(db, "inventarios_mn_rooms", getRoomId(cfg), "locations");
+    }
+
+    function getLocationChunksColRef(cfg, locId) {
+      return collection(db, "inventarios_mn_rooms", getRoomId(cfg), "locations", locId, "items_chunks");
+    }
+
+    function cleanupSync() {
+      if (connectTimeout) {
+        clearTimeout(connectTimeout);
+        connectTimeout = null;
+      }
+      if (unsubscribeLocations) {
+        try { unsubscribeLocations(); } catch (e) {}
+        unsubscribeLocations = null;
+      }
+      hasReceivedInitialSnapshot = false;
+    }
+
+    window.stopFirebaseSync = function() {
+      cleanupSync();
+      activeCfg = null;
+      db = null;
+    };
+
+    async function writeLocationWithChunks(locObj) {
+      if (!db || !activeCfg || !locObj || !locObj.id) return;
+      const colRef = getLocationsColRef(activeCfg);
+      const chunksColRef = getLocationChunksColRef(activeCfg, locObj.id);
+      const allItems = Array.isArray(locObj.items) ? locObj.items : [];
+
+      const totalChunks = Math.max(1, Math.ceil(allItems.length / CHUNK_SIZE));
+      const chunkPromises = [];
+
+      for (let c = 0; c < totalChunks; c++) {
+        const slice = allItems.slice(c * CHUNK_SIZE, (c + 1) * CHUNK_SIZE);
+        chunkPromises.push(
+          setDoc(doc(chunksColRef, `chunk_${c}`), {
+            index: c,
+            updatedAt: locObj.updatedAt || Date.now(),
+            items: JSON.parse(JSON.stringify(slice))
+          })
+        );
+      }
+
+      const existingChunksSnap = await getDocs(chunksColRef);
+      existingChunksSnap.docs.forEach(d => {
+        const idx = parseInt(d.id.replace("chunk_", ""), 10);
+        if (isNaN(idx) || idx >= totalChunks) {
+          chunkPromises.push(deleteDoc(d.ref));
+        }
+      });
+
+      await Promise.all(chunkPromises);
+
+      const metaDoc = {
+        id: locObj.id,
+        name: locObj.name,
+        closed: Boolean(locObj.closed),
+        createdAt: locObj.createdAt || Date.now(),
+        updatedAt: locObj.updatedAt || Date.now(),
+        totalItemsCount: allItems.length,
+        chunksCount: totalChunks,
+        items: JSON.parse(JSON.stringify(allItems.slice(0, CHUNK_SIZE)))
+      };
+
+      await setDoc(doc(colRef, locObj.id), metaDoc);
+    }
+
+    async function readFullLocationItems(locMeta) {
+      if (!db || !activeCfg || !locMeta || !locMeta.id) {
+        return Array.isArray(locMeta?.items) ? locMeta.items : [];
+      }
+      const baseItems = Array.isArray(locMeta.items) ? locMeta.items : [];
+      try {
+        const chunksColRef = getLocationChunksColRef(activeCfg, locMeta.id);
+        const snap = await getDocs(chunksColRef);
+        if (snap.empty) {
+          return baseItems;
+        }
+        const sortedChunks = snap.docs
+          .map(d => d.data())
+          .sort((a, b) => (Number(a.index) || 0) - (Number(b.index) || 0));
+
+        const combined = [];
+        sortedChunks.forEach(ch => {
+          if (Array.isArray(ch.items)) {
+            combined.push(...ch.items);
+          }
+        });
+
+        return combined.length >= baseItems.length ? combined : baseItems;
+      } catch (e) {
+        return baseItems;
+      }
+    }
+
+    window.pushSingleCloudLocation = async function(locObj) {
+      if (!db || !activeCfg || !locObj || !locObj.id) return;
+      try {
+        await writeLocationWithChunks(locObj);
+      } catch (err) {
+        console.error("Error guardando ubicación en Firestore:", err);
+        window.updateCloudBadge("local", err.message || "Error al guardar ubicación");
+      }
+    };
+
+    window.deleteCloudLocation = async function(locId) {
+      if (!db || !activeCfg || !locId) return;
+      try {
+        const colRef = getLocationsColRef(activeCfg);
+        const chunksColRef = getLocationChunksColRef(activeCfg, locId);
+        const chunksSnap = await getDocs(chunksColRef);
+        await Promise.all(chunksSnap.docs.map(d => deleteDoc(d.ref)));
+        await deleteDoc(doc(colRef, locId));
+
+        try {
+          const roomRef = getRoomDocRef(activeCfg);
+          const roomSnap = await getDoc(roomRef);
+          if (roomSnap.exists() && Array.isArray(roomSnap.data().locations)) {
+            const filtered = roomSnap.data().locations.filter(l => l.id !== locId);
+            await setDoc(roomRef, { locations: filtered }, { merge: true });
+          }
+        } catch (e) {}
+      } catch (err) {
+        console.error("Error eliminando ubicación en Firestore:", err);
+        window.updateCloudBadge("local", err.message || "Error al eliminar ubicación");
+      }
+    };
+
+    window.pushAllCloudLocations = async function(allLocs) {
+      if (!db || !activeCfg || !Array.isArray(allLocs) || allLocs.length === 0) return;
+      try {
+        for (const loc of allLocs) {
+          await writeLocationWithChunks(loc);
+        }
+      } catch (err) {
+        console.error("Error sincronizando ubicaciones:", err);
+      }
+    };
+
+    window.replaceAllCloudLocations = async function(newLocs) {
+      if (!db || !activeCfg || !Array.isArray(newLocs)) return;
+      try {
+        const colRef = getLocationsColRef(activeCfg);
+        const snap = await getDocs(colRef);
+        for (const d of snap.docs) {
+          const chunksSnap = await getDocs(collection(d.ref, "items_chunks"));
+          await Promise.all(chunksSnap.docs.map(c => deleteDoc(c.ref)));
+          await deleteDoc(d.ref);
+        }
+        for (const loc of newLocs) {
+          await writeLocationWithChunks(loc);
+        }
+      } catch (err) {
+        console.error("Error restaurando inventario en nube:", err);
+      }
+    };
+
+    window.clearAllCloudLocations = async function() {
+      if (!db || !activeCfg) return;
+      try {
+        const colRef = getLocationsColRef(activeCfg);
+        const snap = await getDocs(colRef);
+        for (const d of snap.docs) {
+          const chunksSnap = await getDocs(collection(d.ref, "items_chunks"));
+          await Promise.all(chunksSnap.docs.map(c => deleteDoc(c.ref)));
+          await deleteDoc(d.ref);
+        }
+        try {
+          await setDoc(getRoomDocRef(activeCfg), { locations: [] }, { merge: true });
+        } catch (e) {}
+      } catch (err) {
+        console.error("Error vaciando ubicaciones en nube:", err);
+      }
+    };
+
+    window.startFirebaseSync = async function(cfg) {
+      cleanupSync();
+      if (!cfg || !cfg.apiKey || !cfg.projectId) {
+        window.updateCloudBadge("local");
+        return;
+      }
+
+      activeCfg = cfg;
+      window.updateCloudBadge("connecting");
+
+      connectTimeout = setTimeout(() => {
+        window.updateCloudBadge("local", "Tiempo de espera agotado al conectar con Firebase.");
+      }, 10000);
+
+      try {
+        const appName = "inventarios_mn_app_" + cfg.projectId.replace(/[^a-zA-Z0-9]/g, "_");
+        let app = getApps().find(a => a.name === appName);
+        if (!app) {
+          app = initializeApp({
+            apiKey: cfg.apiKey.trim(),
+            projectId: cfg.projectId.trim(),
+            authDomain: (cfg.authDomain || `${cfg.projectId.trim()}.firebaseapp.com`).trim(),
+            appId: (cfg.appId || "").trim()
+          }, appName);
+        }
+
+        const auth = getAuth(app);
+        await signInAnonymously(auth);
+
+        db = getFirestore(app);
+        const roomRef = getRoomDocRef(cfg);
+        const colRef = getLocationsColRef(cfg);
+
+        unsubscribeLocations = onSnapshot(colRef, async (snapshot) => {
+          if (connectTimeout) {
+            clearTimeout(connectTimeout);
+            connectTimeout = null;
+          }
+          window.updateCloudBadge("connected");
+
+          if (!hasReceivedInitialSnapshot) {
+            hasReceivedInitialSnapshot = true;
+            if (snapshot.empty) {
+              try {
+                const roomSnap = await getDoc(roomRef);
+                if (roomSnap.exists() && Array.isArray(roomSnap.data().locations) && roomSnap.data().locations.length > 0) {
+                  window.mergeCloudLocationsBatch(roomSnap.data().locations);
+                  await window.pushAllCloudLocations(window.getCurrentLocations());
+                  return;
+                }
+              } catch (e) {}
+
+              const localNow = window.getCurrentLocations ? window.getCurrentLocations() : [];
+              if (localNow.length > 0) {
+                await window.pushAllCloudLocations(localNow);
+              }
+              return;
+            }
+          }
+
+          for (const change of snapshot.docChanges()) {
+            const docId = change.doc.id;
+            if (change.type === "removed") {
+              window.applyRemoteLocationDoc({ id: docId }, true);
+            } else if (change.type === "added" || change.type === "modified") {
+              const docData = change.doc.data();
+              const fullItems = await readFullLocationItems({ ...docData, id: docId });
+              window.applyRemoteLocationDoc({ ...docData, id: docData.id || docId, items: fullItems }, false);
+            }
+          }
+        }, (err) => {
+          if (connectTimeout) {
+            clearTimeout(connectTimeout);
+            connectTimeout = null;
+          }
+          console.error("Error en listener de ubicaciones:", err);
+          window.updateCloudBadge("local", err.message || "Error leyendo ubicaciones");
+        });
+
+      } catch (err) {
+        if (connectTimeout) {
+          clearTimeout(connectTimeout);
+          connectTimeout = null;
+        }
+        console.error("Error conectando Firebase:", err);
+        window.updateCloudBadge("local", err.message || "Error de conexión con Firebase");
+      }
+    };
+
+    const initialCfg = window.getSavedCloudConfig ? window.getSavedCloudConfig() : null;
+    if (initialCfg) {
+      window.startFirebaseSync(initialCfg);
+    } else {
+      window.updateCloudBadge("local");
+    }
+  </script>
+</body>
+</html>
