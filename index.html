@@ -158,11 +158,30 @@
         </div>
       </div>
 
-      <div class="flex items-center gap-2 w-full sm:w-auto justify-end">
+      <div class="flex items-center gap-1.5 sm:gap-2 w-full sm:w-auto justify-end flex-wrap">
+        <button
+          type="button"
+          onclick="descargarRespaldoJSON()"
+          class="px-2.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-100 text-xs font-semibold transition">
+          ↓ Respaldo
+        </button>
+        <button
+          type="button"
+          onclick="document.getElementById('input-subir-respaldo').click()"
+          class="px-2.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-slate-100 text-xs font-semibold transition">
+          ↑ Subir Respaldo
+        </button>
+        <input
+          id="input-subir-respaldo"
+          type="file"
+          accept=".json,application/json"
+          onchange="subirRespaldoJSON(event)"
+          class="hidden"
+        />
         <button
           type="button"
           onclick="exportarTodoExcel()"
-          class="w-full sm:w-auto px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 active:scale-[0.99] text-white text-xs sm:text-sm font-semibold transition">
+          class="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 active:scale-[0.99] text-white text-xs sm:text-sm font-semibold transition">
           Exportar Todo (Excel)
         </button>
       </div>
@@ -202,27 +221,6 @@
         </button>
       </form>
 
-      <div class="bg-indigo-50/70 border border-indigo-200/80 rounded-xl p-2.5 space-y-2">
-        <div class="flex flex-col sm:flex-row sm:items-center gap-2">
-          <label for="select-ubicacion-rapida" class="text-xs font-extrabold text-indigo-950 whitespace-nowrap">
-            Ir a ubicación para cargar:
-          </label>
-          <select
-            id="select-ubicacion-rapida"
-            onchange="seleccionarUbicacionRapida(this.value, true)"
-            class="flex-1 min-w-0 px-3 py-2 rounded-lg border border-indigo-300 bg-white text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500">
-            <option value="">— Todas las ubicaciones —</option>
-          </select>
-          <button
-            type="button"
-            onclick="seleccionarUbicacionRapida('', false)"
-            class="px-3 py-2 rounded-lg border border-indigo-300 bg-white hover:bg-indigo-100/60 text-xs font-bold text-indigo-900 whitespace-nowrap">
-            Ver Todas
-          </button>
-        </div>
-        <div id="chips-ubicaciones-rapidas" class="flex items-center gap-1.5 overflow-x-auto pb-0.5"></div>
-      </div>
-
       <div class="flex flex-col sm:flex-row gap-2">
         <input
           id="input-filtro-ubicacion"
@@ -231,24 +229,36 @@
           placeholder="Filtrar ubicación o referencia..."
           class="flex-1 min-w-0 px-3 py-2 rounded-lg border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
         />
-        <div class="flex gap-2">
+        <div class="flex gap-1.5 sm:gap-2 flex-wrap">
+          <button
+            type="button"
+            onclick="recogerTodasUbicaciones()"
+            class="flex-1 sm:flex-initial px-3 py-2 rounded-lg border border-indigo-300 bg-indigo-50 hover:bg-indigo-100 text-xs font-bold text-indigo-950 whitespace-nowrap">
+            Recoger Ubicaciones
+          </button>
+          <button
+            type="button"
+            onclick="expandirTodasUbicaciones()"
+            class="flex-1 sm:flex-initial px-3 py-2 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 whitespace-nowrap">
+            Expandir Todas
+          </button>
           <button
             type="button"
             onclick="setEstadoTodasUbicaciones(false)"
-            class="flex-1 sm:flex-initial px-3 py-2 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700">
+            class="flex-1 sm:flex-initial px-3 py-2 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 whitespace-nowrap">
             Abrir Todas
           </button>
           <button
             type="button"
             onclick="setEstadoTodasUbicaciones(true)"
-            class="flex-1 sm:flex-initial px-3 py-2 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700">
+            class="flex-1 sm:flex-initial px-3 py-2 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700 whitespace-nowrap">
             Cerrar Todas
           </button>
         </div>
       </div>
     </section>
 
-    <section id="contenedor-ubicaciones" class="space-y-4"></section>
+    <section id="contenedor-ubicaciones" class="space-y-3"></section>
   </main>
 
   <div id="mn-scanner-modal" aria-hidden="true">
@@ -295,7 +305,8 @@
 
     let onlyDuplicatesFilter = {};
     let editingItem = null;
-    let ubicacionSeleccionadaId = '';
+    // Por defecto todas las ubicaciones empiezan recogidas (solo nombre y resumen)
+    let expandedLocations = {};
 
     let db = null;
     let unsubscribeSnapshot = null;
@@ -666,6 +677,68 @@
       }
     }
 
+    function descargarRespaldoJSON() {
+      const respaldo = {
+        app: 'Inventarios MN',
+        exportedAt: new Date().toISOString(),
+        locations: state.ubicaciones.map(serializarUbicacionParaNube),
+        deletedLocationIds: state.deletedLocationIds || []
+      };
+      const blob = new Blob([JSON.stringify(respaldo, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      const fechaCorta = new Date().toISOString().slice(0, 10);
+      a.href = url;
+      a.download = `respaldo_inventarios_mn_${fechaCorta}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }
+
+    function subirRespaldoJSON(event) {
+      const file = event && event.target && event.target.files ? event.target.files[0] : null;
+      if (!file) return;
+
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        try {
+          const parsed = JSON.parse(String(e.target.result || '{}'));
+          const lista = Array.isArray(parsed.locations)
+            ? parsed.locations
+            : (Array.isArray(parsed.ubicaciones) ? parsed.ubicaciones : []);
+
+          if (!Array.isArray(lista) || lista.length === 0) {
+            alert('El archivo de respaldo no contiene ubicaciones válidas.');
+            return;
+          }
+
+          if (!confirm(`¿Restaurar ${lista.length} ubicaciones desde el respaldo "${file.name}"?`)) {
+            return;
+          }
+
+          const deletedIds = Array.isArray(parsed.deletedLocationIds) ? parsed.deletedLocationIds : [];
+          const deletedSet = new Set(deletedIds.map(String));
+          state.deletedLocationIds = deletedIds;
+          state.ubicaciones = normalizarUbicaciones(lista, deletedSet);
+
+          for (const ub of state.ubicaciones) {
+            expandedLocations[String(ub.id)] = false;
+          }
+
+          renderApp();
+          guardarEstado(true);
+          alert('Respaldo restaurado correctamente.');
+        } catch (err) {
+          console.error('Error al leer respaldo:', err);
+          alert('No se pudo leer el archivo JSON de respaldo.');
+        } finally {
+          event.target.value = '';
+        }
+      };
+      reader.readAsText(file);
+    }
+
     function extraerUbicacionesDeDocumento(data) {
       if (!data || typeof data !== 'object') return [];
       if (Array.isArray(data.locations)) return data.locations;
@@ -702,1061 +775,3 @@
           });
           for (const it of s.items) {
             if (!idsItems.has(String(it.id))) {
-              idsItems.add(String(it.id));
-              combinados.push(it);
-            }
-          }
-          mapa.set(key, {
-            ...existente,
-            nombre: s.nombre || existente.nombre,
-            name: s.name || existente.name,
-            cerrada: Boolean(s.cerrada ?? existente.cerrada),
-            closed: Boolean(s.closed ?? existente.closed),
-            items: combinados
-          });
-        } else {
-          mapa.set(key, s);
-        }
-      }
-
-      return Array.from(mapa.values()).map(u => ({
-        ...u,
-        limitVisible: limitsPrevios.get(String(u.id)) || PAGE_SIZE
-      }));
-    }
-
-    async function cargarSubcoleccionLocations(docRef, baseData) {
-      const deletedIds = Array.isArray(baseData.deletedLocationIds) ? baseData.deletedLocationIds : [];
-      const deletedSet = new Set(deletedIds.map(String));
-      const docUbicaciones = extraerUbicacionesDeDocumento(baseData);
-      const subUbicaciones = [];
-
-      try {
-        const subSnap = await docRef.collection('locations').get();
-        for (const subDoc of subSnap.docs) {
-          const sData = subDoc.data() || {};
-          const itemsAcumulados = extraerItemsDeObjeto(sData);
-
-          try {
-            const chunksSnap = await subDoc.ref.collection('items_chunks').get();
-            const chunksOrdenados = chunksSnap.docs
-              .map(c => ({ id: c.id, ...(c.data() || {}) }))
-              .sort((a, b) => {
-                const idxA = Number(a.index ?? a.chunkIndex ?? a.order ?? a.id);
-                const idxB = Number(b.index ?? b.chunkIndex ?? b.order ?? b.id);
-                if (!Number.isNaN(idxA) && !Number.isNaN(idxB)) return idxA - idxB;
-                return String(a.id).localeCompare(String(b.id));
-              });
-
-            for (const ch of chunksOrdenados) {
-              itemsAcumulados.push(...extraerItemsDeObjeto(ch));
-            }
-          } catch (eChunk) {
-            console.warn('No se pudieron leer items_chunks de', subDoc.id, eChunk);
-          }
-
-          subUbicaciones.push({
-            ...sData,
-            id: sData.id || subDoc.id,
-            docId: subDoc.id,
-            items: itemsAcumulados
-          });
-        }
-      } catch (eSub) {
-        console.warn('No se pudo leer subcolección locations:', eSub);
-      }
-
-      return fusionarUbicaciones(docUbicaciones, subUbicaciones, deletedSet);
-    }
-
-    async function aplicarDatosRemotos(data, docRef = null) {
-      if (!data || typeof data !== 'object') return;
-      remoteDocReceived = true;
-      cloudActive = true;
-      lastCloudError = '';
-
-      const deletedIds = Array.isArray(data.deletedLocationIds) ? data.deletedLocationIds : [];
-      const deletedSet = new Set(deletedIds.map(String));
-
-      const reservedKeys = new Set(['locations', 'ubicaciones', 'deletedLocationIds', 'updatedAt']);
-      const extra = {};
-      for (const k of Object.keys(data)) {
-        if (!reservedKeys.has(k)) {
-          extra[k] = data[k];
-        }
-      }
-      state.extraDocFields = extra;
-      state.deletedLocationIds = deletedIds;
-
-      if (docRef) {
-        state.ubicaciones = await cargarSubcoleccionLocations(docRef, data);
-      } else {
-        const limitsPrevios = new Map(state.ubicaciones.map(u => [String(u.id), u.limitVisible || PAGE_SIZE]));
-        state.ubicaciones = normalizarUbicaciones(extraerUbicacionesDeDocumento(data), deletedSet).map(u => ({
-          ...u,
-          limitVisible: limitsPrevios.get(String(u.id)) || PAGE_SIZE
-        }));
-      }
-
-      guardarEstadoLocal();
-      renderApp();
-      actualizarIndicadoresNube(false);
-    }
-
-    function forzarRecargaNube() {
-      const cfg = cargarConfigNube();
-      if (!db || typeof firebase === 'undefined') {
-        conectarFirebase();
-        return;
-      }
-      const roomId = (cfg.roomId || 'inventarios-mn').trim() || 'inventarios-mn';
-      const docRef = db.collection(FIRESTORE_COLLECTION).doc(roomId);
-      actualizarIndicadoresNube(true);
-
-      docRef.get({ source: 'server' })
-        .then(async (snap) => {
-          if (snap.exists) {
-            await aplicarDatosRemotos(snap.data() || {}, docRef);
-          } else {
-            cloudActive = true;
-            actualizarIndicadoresNube(false);
-          }
-        })
-        .catch(() => {
-          docRef.get()
-            .then(async (snap) => {
-              if (snap.exists) {
-                await aplicarDatosRemotos(snap.data() || {}, docRef);
-              } else {
-                cloudActive = true;
-                actualizarIndicadoresNube(false);
-              }
-            })
-            .catch((err) => {
-              cloudActive = false;
-              lastCloudError = err && err.code ? err.code : 'lectura';
-              actualizarIndicadoresNube(false);
-            });
-        });
-    }
-
-    function conectarFirebase() {
-      const cfg = cargarConfigNube();
-      if (!cfg.apiKey || !cfg.projectId || typeof firebase === 'undefined') {
-        cloudActive = false;
-        lastCloudError = 'sdk';
-        actualizarIndicadoresNube(false);
-        return;
-      }
-
-      try {
-        if (!firebase.apps.length) {
-          firebase.initializeApp({
-            apiKey: cfg.apiKey,
-            authDomain: cfg.authDomain || `${cfg.projectId}.firebaseapp.com`,
-            projectId: cfg.projectId,
-            storageBucket: cfg.storageBucket || `${cfg.projectId}.firebasestorage.app`,
-            messagingSenderId: cfg.messagingSenderId || '',
-            appId: cfg.appId || ''
-          });
-        }
-
-        db = firebase.firestore();
-        const roomId = (cfg.roomId || 'inventarios-mn').trim() || 'inventarios-mn';
-
-        if (unsubscribeSnapshot) {
-          unsubscribeSnapshot();
-        }
-
-        lastCloudError = '';
-        actualizarIndicadoresNube(true);
-
-        const docRef = db.collection(FIRESTORE_COLLECTION).doc(roomId);
-
-        docRef.get().then(async (snap) => {
-          cloudActive = true;
-          if (snap.exists) {
-            await aplicarDatosRemotos(snap.data() || {}, docRef);
-          } else {
-            actualizarIndicadoresNube(false);
-          }
-        }).catch((err) => {
-          console.error('Error leyendo documento inicial:', err);
-          cloudActive = false;
-          lastCloudError = err && err.code ? err.code : 'lectura';
-          actualizarIndicadoresNube(false);
-        });
-
-        unsubscribeSnapshot = docRef.onSnapshot(async (docSnap) => {
-          cloudActive = true;
-          lastCloudError = '';
-          if (docSnap.exists) {
-            await aplicarDatosRemotos(docSnap.data() || {}, docRef);
-          } else if (remoteDocReceived && state.ubicaciones.length > 0) {
-            guardarEstado(true);
-          } else {
-            actualizarIndicadoresNube(false);
-          }
-        }, (err) => {
-          console.error('Error escuchando cambios en tiempo real:', err);
-          cloudActive = false;
-          lastCloudError = err && err.code ? err.code : 'snapshot';
-          actualizarIndicadoresNube(false);
-        });
-      } catch (err) {
-        console.error('Error inicializando Firebase:', err);
-        cloudActive = false;
-        lastCloudError = err && err.code ? err.code : 'init';
-        actualizarIndicadoresNube(false);
-      }
-    }
-
-    function abrirConfigNube() {
-      const pin = prompt('Ingresa el PIN de nube para configurar Firebase:');
-      if (pin !== PIN_CLOUD) {
-        if (pin !== null) alert('PIN incorrecto.');
-        return;
-      }
-
-      const actual = cargarConfigNube();
-      const apiKey = prompt('Firebase apiKey:', actual.apiKey || '');
-      if (apiKey === null) return;
-      const projectId = prompt('Firebase projectId:', actual.projectId || '');
-      if (projectId === null) return;
-      const appId = prompt('Firebase appId:', actual.appId || '');
-      if (appId === null) return;
-      const roomId = prompt('Código de sala/bodega:', actual.roomId || 'inventarios-mn');
-      if (roomId === null) return;
-
-      const nuevaCfg = {
-        ...actual,
-        apiKey: apiKey.trim(),
-        projectId: projectId.trim(),
-        appId: appId.trim(),
-        roomId: (roomId.trim() || 'inventarios-mn')
-      };
-
-      localStorage.setItem(CLOUD_CFG_KEY, JSON.stringify(nuevaCfg));
-      conectarFirebase();
-    }
-
-    function pedirPinBorrado() {
-      const pin = prompt('Ingresa el PIN para eliminar:');
-      if (pin !== PIN_DELETE) {
-        if (pin !== null) alert('PIN incorrecto.');
-        return false;
-      }
-      return true;
-    }
-
-    function escapeHtml(str) {
-      return String(str ?? '')
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
-    }
-
-    function seleccionarUbicacionRapida(ubId, enfocarInput = false) {
-      ubicacionSeleccionadaId = String(ubId || '');
-      if (ubicacionSeleccionadaId) {
-        const ub = state.ubicaciones.find(u => String(u.id) === ubicacionSeleccionadaId);
-        if (ub && ub.cerrada) {
-          ub.cerrada = false;
-          ub.closed = false;
-          guardarEstado(true);
-        }
-      }
-      renderApp();
-
-      if (ubicacionSeleccionadaId && enfocarInput) {
-        setTimeout(() => {
-          const card = document.getElementById(`card-ub-${ubicacionSeleccionadaId}`);
-          if (card) {
-            card.scrollIntoView({ behavior: 'smooth', block: 'start' });
-          }
-          const refInput = document.getElementById(`ref-${ubicacionSeleccionadaId}`);
-          if (refInput) {
-            refInput.focus();
-          }
-        }, 60);
-      }
-    }
-
-    function renderControlesRapidosUbicaciones() {
-      const select = document.getElementById('select-ubicacion-rapida');
-      const chips = document.getElementById('chips-ubicaciones-rapidas');
-      if (!select || !chips) return;
-
-      const opciones = ['<option value="">— Todas las ubicaciones —</option>'];
-      for (const ub of state.ubicaciones) {
-        const sel = String(ub.id) === String(ubicacionSeleccionadaId) ? 'selected' : '';
-        opciones.push(`<option value="${escapeHtml(ub.id)}" ${sel}>${escapeHtml(ub.nombre)} (${ub.items.length} líneas)</option>`);
-      }
-      select.innerHTML = opciones.join('');
-
-      if (state.ubicaciones.length === 0) {
-        chips.innerHTML = '';
-        return;
-      }
-
-      const todasChip = `
-        <button
-          type="button"
-          onclick="seleccionarUbicacionRapida('', false)"
-          class="px-2.5 py-1 rounded-full text-xs font-bold whitespace-nowrap border transition ${
-            !ubicacionSeleccionadaId
-              ? 'bg-indigo-600 text-white border-indigo-600'
-              : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
-          }">
-          Todas (${state.ubicaciones.length})
-        </button>
-      `;
-
-      const ubChips = state.ubicaciones.map(ub => {
-        const activa = String(ub.id) === String(ubicacionSeleccionadaId);
-        return `
-          <button
-            type="button"
-            onclick="seleccionarUbicacionRapida('${escapeHtml(ub.id)}', true)"
-            class="px-2.5 py-1 rounded-full text-xs font-semibold whitespace-nowrap border transition ${
-              activa
-                ? 'bg-indigo-600 text-white border-indigo-600'
-                : 'bg-white text-slate-700 border-indigo-300 hover:bg-indigo-50'
-            }">
-            ${escapeHtml(ub.nombre)}
-          </button>
-        `;
-      }).join('');
-
-      chips.innerHTML = todasChip + ubChips;
-    }
-
-    document.getElementById('form-nueva-ubicacion').addEventListener('submit', (e) => {
-      e.preventDefault();
-      const input = document.getElementById('input-nueva-ubicacion');
-      const nombre = input.value.trim();
-      if (!nombre) return;
-
-      const newId = 'loc_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
-      state.deletedLocationIds = state.deletedLocationIds.filter(id => String(id) !== newId);
-
-      state.ubicaciones.unshift({
-        id: newId,
-        nombre,
-        name: nombre,
-        cerrada: false,
-        closed: false,
-        limitVisible: PAGE_SIZE,
-        items: []
-      });
-
-      ubicacionSeleccionadaId = newId;
-      input.value = '';
-      renderApp();
-      guardarEstado(true);
-
-      setTimeout(() => {
-        const refInput = document.getElementById(`ref-${newId}`);
-        if (refInput) refInput.focus();
-      }, 60);
-    });
-
-    function toggleCerrarUbicacion(ubId) {
-      const ub = state.ubicaciones.find(u => String(u.id) === String(ubId));
-      if (!ub) return;
-      ub.cerrada = !ub.cerrada;
-      ub.closed = ub.cerrada;
-      if (editingItem && String(editingItem.ubId) === String(ubId)) {
-        editingItem = null;
-      }
-      renderApp();
-      guardarEstado(true);
-    }
-
-    function setEstadoTodasUbicaciones(cerrar) {
-      state.ubicaciones.forEach(u => {
-        u.cerrada = cerrar;
-        u.closed = cerrar;
-      });
-      if (cerrar) editingItem = null;
-      renderApp();
-      guardarEstado(true);
-    }
-
-    function eliminarUbicacion(ubId) {
-      const ub = state.ubicaciones.find(u => String(u.id) === String(ubId));
-      if (!ub) return;
-      if (!pedirPinBorrado()) return;
-      if (!confirm(`¿Eliminar la ubicación "${ub.nombre}" y todas sus líneas?`)) return;
-
-      const idStr = String(ub.id);
-      if (!state.deletedLocationIds.map(String).includes(idStr)) {
-        state.deletedLocationIds.push(ub.id);
-      }
-      state.ubicaciones = state.ubicaciones.filter(u => String(u.id) !== idStr);
-      if (ubicacionSeleccionadaId === idStr) {
-        ubicacionSeleccionadaId = '';
-      }
-      if (editingItem && String(editingItem.ubId) === idStr) {
-        editingItem = null;
-      }
-      renderApp();
-      guardarEstado(true);
-    }
-
-    function toggleSoloDuplicados(ubId) {
-      const key = String(ubId);
-      onlyDuplicatesFilter[key] = !onlyDuplicatesFilter[key];
-      renderApp();
-    }
-
-    function iniciarEdicionLinea(ubId, itemId) {
-      const ub = state.ubicaciones.find(u => String(u.id) === String(ubId));
-      if (!ub) return;
-      if (ub.cerrada) {
-        ub.cerrada = false;
-        ub.closed = false;
-      }
-      editingItem = { ubId: String(ubId), itemId: String(itemId) };
-      renderApp();
-    }
-
-    function cancelarEdicionLinea() {
-      editingItem = null;
-      renderApp();
-    }
-
-    function guardarEdicionLinea(ubId, itemId) {
-      const ub = state.ubicaciones.find(u => String(u.id) === String(ubId));
-      if (!ub) return;
-      const it = ub.items.find(x => String(x.id) === String(itemId));
-      if (!it) return;
-
-      const refEl = document.getElementById(`edit-ref-${itemId}`);
-      const barEl = document.getElementById(`edit-bar-${itemId}`);
-      const docEl = document.getElementById(`edit-doc-${itemId}`);
-      const uniEl = document.getElementById(`edit-uni-${itemId}`);
-
-      const referencia = (refEl ? refEl.value : it.referencia).trim();
-      const codigoBarras = (barEl ? barEl.value : it.codigoBarras).trim();
-      const dozens = Number(docEl && docEl.value !== '' ? docEl.value : 0) || 0;
-      const units = Number(uniEl && uniEl.value !== '' ? uniEl.value : 0) || 0;
-
-      if (!referencia && !codigoBarras) {
-        alert('Ingresa una referencia o código de barras.');
-        return;
-      }
-      if (dozens <= 0 && units <= 0) {
-        alert('Ingresa al menos una docena o una unidad.');
-        return;
-      }
-
-      const refFinal = referencia || codigoBarras;
-      it.referencia = refFinal;
-      it.ref = refFinal;
-      it.desc = refFinal;
-      it.codigoBarras = codigoBarras;
-      it.barcode = codigoBarras;
-      it.dozens = dozens;
-      it.units = units;
-      it.cantidad = dozens + units;
-      if (!it.fecha) {
-        it.fecha = obtenerFechaHoraActual();
-      }
-
-      editingItem = null;
-      renderApp();
-      guardarEstado(true);
-    }
-
-    function agregarLinea(event, ubId) {
-      event.preventDefault();
-      const ub = state.ubicaciones.find(u => String(u.id) === String(ubId));
-      if (!ub || ub.cerrada) return;
-
-      const refInput = document.getElementById(`ref-${ubId}`);
-      const barInput = document.getElementById(`bar-${ubId}`);
-      const docInput = document.getElementById(`doc-${ubId}`);
-      const uniInput = document.getElementById(`uni-${ubId}`);
-
-      const referencia = (refInput ? refInput.value : '').trim();
-      const codigoBarras = (barInput ? barInput.value : '').trim();
-      const dozens = Number(docInput && docInput.value !== '' ? docInput.value : 0) || 0;
-      const units = Number(uniInput && uniInput.value !== '' ? uniInput.value : 0) || 0;
-
-      if (!referencia && !codigoBarras) {
-        alert('Ingresa al menos una referencia o un código de barras.');
-        return;
-      }
-      if (dozens <= 0 && units <= 0) {
-        alert('Ingresa al menos una docena o una unidad.');
-        return;
-      }
-
-      const cantidad = dozens + units;
-      const refFinal = referencia || codigoBarras;
-      const fechaActual = obtenerFechaHoraActual();
-
-      ub.items.push({
-        id: 'itm_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
-        referencia: refFinal,
-        ref: refFinal,
-        desc: refFinal,
-        codigoBarras,
-        barcode: codigoBarras,
-        dozens,
-        units,
-        cantidad,
-        fecha: fechaActual
-      });
-
-      if (refInput) refInput.value = '';
-      if (barInput) barInput.value = '';
-      if (docInput) docInput.value = '';
-      if (uniInput) uniInput.value = '';
-
-      renderApp();
-      guardarEstado(true);
-
-      const nextRef = document.getElementById(`ref-${ubId}`);
-      if (nextRef) nextRef.focus();
-    }
-
-    function eliminarLinea(ubId, itemId) {
-      const ub = state.ubicaciones.find(u => String(u.id) === String(ubId));
-      if (!ub) return;
-      if (!pedirPinBorrado()) return;
-
-      ub.items = ub.items.filter(it => String(it.id) !== String(itemId));
-      if (editingItem && String(editingItem.itemId) === String(itemId)) {
-        editingItem = null;
-      }
-      renderApp();
-      guardarEstado(true);
-    }
-
-    function cargarMasLineas(ubId) {
-      const ub = state.ubicaciones.find(u => String(u.id) === String(ubId));
-      if (!ub) return;
-      ub.limitVisible = (ub.limitVisible || PAGE_SIZE) + PAGE_SIZE;
-      guardarEstadoLocal();
-      renderApp();
-    }
-
-    function resetearLimiteLineas(ubId) {
-      const ub = state.ubicaciones.find(u => String(u.id) === String(ubId));
-      if (!ub) return;
-      ub.limitVisible = PAGE_SIZE;
-      guardarEstadoLocal();
-      renderApp();
-    }
-
-    function actualizarEstadisticas() {
-      const totalUbicaciones = state.ubicaciones.length;
-      let totalLineas = 0;
-      let totalCantidad = 0;
-
-      for (const ub of state.ubicaciones) {
-        totalLineas += ub.items.length;
-        for (const it of ub.items) {
-          totalCantidad += obtenerCantidadItem(it);
-        }
-      }
-
-      document.getElementById('stat-ubicaciones').textContent = totalUbicaciones;
-      document.getElementById('stat-lineas').textContent = totalLineas;
-      document.getElementById('stat-cantidad').textContent = totalCantidad;
-    }
-
-    function renderApp() {
-      actualizarEstadisticas();
-      renderControlesRapidosUbicaciones();
-
-      const filtro = (document.getElementById('input-filtro-ubicacion').value || '').trim().toLowerCase();
-      const contenedor = document.getElementById('contenedor-ubicaciones');
-
-      const ubicacionesFiltradas = state.ubicaciones.filter(ub => {
-        if (ubicacionSeleccionadaId && String(ub.id) !== String(ubicacionSeleccionadaId)) {
-          return false;
-        }
-        if (!filtro) return true;
-        const matchUb = ub.nombre.toLowerCase().includes(filtro);
-        const matchItem = ub.items.some(it =>
-          String(it.referencia || '').toLowerCase().includes(filtro) ||
-          String(it.codigoBarras || '').toLowerCase().includes(filtro) ||
-          String(it.desc || '').toLowerCase().includes(filtro)
-        );
-        return matchUb || matchItem;
-      });
-
-      if (ubicacionesFiltradas.length === 0) {
-        contenedor.innerHTML = `
-          <div class="bg-white rounded-xl p-8 border border-slate-200 text-center text-slate-500 text-sm">
-            No hay ubicaciones para mostrar. Crea una arriba o selecciona "Ver Todas".
-          </div>
-        `;
-        return;
-      }
-
-      contenedor.innerHTML = ubicacionesFiltradas.map(ub => {
-        const keyUb = String(ub.id);
-        const soloDup = Boolean(onlyDuplicatesFilter[keyUb]);
-
-        const conteoRefs = new Map();
-        for (const it of ub.items) {
-          const rKey = String(it.referencia || it.codigoBarras || '').trim().toLowerCase();
-          if (rKey) {
-            conteoRefs.set(rKey, (conteoRefs.get(rKey) || 0) + 1);
-          }
-        }
-        const totalDuplicados = ub.items.filter(it => {
-          const rKey = String(it.referencia || it.codigoBarras || '').trim().toLowerCase();
-          return rKey && (conteoRefs.get(rKey) || 0) > 1;
-        }).length;
-
-        let itemsFiltrados = filtro
-          ? ub.items.filter(it =>
-              ub.nombre.toLowerCase().includes(filtro) ||
-              String(it.referencia || '').toLowerCase().includes(filtro) ||
-              String(it.codigoBarras || '').toLowerCase().includes(filtro) ||
-              String(it.desc || '').toLowerCase().includes(filtro)
-            )
-          : ub.items;
-
-        if (soloDup) {
-          itemsFiltrados = itemsFiltrados.filter(it => {
-            const rKey = String(it.referencia || it.codigoBarras || '').trim().toLowerCase();
-            return rKey && (conteoRefs.get(rKey) || 0) > 1;
-          });
-        }
-
-        const totalUbCantidad = ub.items.reduce((acc, it) => acc + obtenerCantidadItem(it), 0);
-        const totalUbDocenas = ub.items.reduce((acc, it) => acc + obtenerDocenasItem(it), 0);
-        const totalUbUnidades = ub.items.reduce((acc, it) => acc + obtenerUnidadesItem(it), 0);
-        const limit = ub.limitVisible || PAGE_SIZE;
-        const visibles = itemsFiltrados.slice(0, limit);
-        const restantes = Math.max(0, itemsFiltrados.length - visibles.length);
-
-        const filasHtml = visibles.length > 0
-          ? visibles.map((it, idx) => {
-              const rKey = String(it.referencia || it.codigoBarras || '').trim().toLowerCase();
-              const isDup = Boolean(rKey && (conteoRefs.get(rKey) || 0) > 1);
-              const isEditing = Boolean(
-                editingItem &&
-                String(editingItem.ubId) === keyUb &&
-                String(editingItem.itemId) === String(it.id)
-              );
-
-              if (isEditing) {
-                return `
-                  <tr class="border-b border-indigo-200 bg-indigo-50/60">
-                    <td class="py-2 px-2 text-xs text-slate-500 font-medium">${idx + 1}</td>
-                    <td class="py-2 px-2">
-                      <input id="edit-ref-${it.id}" type="text" value="${escapeHtml(it.referencia)}" class="w-full min-w-[100px] px-2 py-1.5 rounded border border-slate-300 bg-white text-xs font-bold" />
-                    </td>
-                    <td class="py-2 px-2">
-                      <input id="edit-bar-${it.id}" type="text" value="${escapeHtml(it.codigoBarras)}" class="w-full min-w-[100px] px-2 py-1.5 rounded border border-slate-300 bg-white text-xs" />
-                    </td>
-                    <td class="py-2 px-2 text-right">
-                      <input id="edit-doc-${it.id}" type="number" min="0" step="1" value="${obtenerDocenasItem(it)}" class="w-16 px-2 py-1.5 rounded border border-slate-300 bg-white text-xs font-bold text-right" />
-                    </td>
-                    <td class="py-2 px-2 text-right">
-                      <input id="edit-uni-${it.id}" type="number" min="0" step="1" value="${obtenerUnidadesItem(it)}" class="w-16 px-2 py-1.5 rounded border border-slate-300 bg-white text-xs font-bold text-right" />
-                    </td>
-                    <td class="py-2 px-2 text-xs font-extrabold text-emerald-700 text-right">
-                      ${obtenerDocenasItem(it) + obtenerUnidadesItem(it)}
-                    </td>
-                    <td class="py-2 px-2 text-[11px] text-slate-500 date-code">${escapeHtml(it.fecha || obtenerFechaHoraActual())}</td>
-                    <td class="py-2 px-2 text-right whitespace-nowrap">
-                      <button type="button" onclick="guardarEdicionLinea('${ub.id}', '${it.id}')" class="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold mr-1" title="Guardar cambios">
-                        Guardar
-                      </button>
-                      <button type="button" onclick="cancelarEdicionLinea()" class="px-2 py-1 rounded border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold" title="Cancelar">
-                        ✕
-                      </button>
-                    </td>
-                  </tr>
-                `;
-              }
-
-              const docVal = obtenerDocenasItem(it);
-              const uniVal = obtenerUnidadesItem(it);
-              const cantVal = obtenerCantidadItem(it);
-
-              return `
-                <tr class="border-b border-slate-100 hover:bg-slate-50 ${isDup ? 'dup-row' : ''}">
-                  <td class="py-2.5 px-2 text-xs text-slate-400 font-medium">${idx + 1}</td>
-                  <td class="py-2.5 px-2 text-xs sm:text-sm font-bold text-slate-900 ref-code">
-                    ${escapeHtml(it.referencia)}
-                    ${isDup ? '<span class="ml-1 text-[10px] px-1.5 py-0.5 rounded bg-amber-200 text-amber-900 font-bold">Dup</span>' : ''}
-                  </td>
-                  <td class="py-2.5 px-2 text-xs text-slate-600 barcode-code">${escapeHtml(it.codigoBarras || '—')}</td>
-                  <td class="py-2.5 px-2 text-xs font-semibold text-indigo-700 text-right">${docVal}</td>
-                  <td class="py-2.5 px-2 text-xs font-semibold text-slate-700 text-right">${uniVal}</td>
-                  <td class="py-2.5 px-2 text-xs sm:text-sm font-extrabold text-emerald-700 text-right">${cantVal}</td>
-                  <td class="py-2.5 px-2 text-[11px] text-slate-500 date-code">${escapeHtml(it.fecha || '—')}</td>
-                  <td class="py-2.5 px-2 text-right whitespace-nowrap">
-                    <button
-                      type="button"
-                      onclick="iniciarEdicionLinea('${ub.id}', '${it.id}')"
-                      class="p-1.5 rounded-lg text-indigo-600 hover:bg-indigo-50 inline-flex items-center justify-center"
-                      title="Modificar cantidad"
-                      aria-label="Modificar cantidad">
-                      <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" viewBox="0 0 20 20" fill="currentColor">
-                        <path d="M13.586 3.586a2 2 0 112.828 2.828l-.793.793-2.828-2.828.793-.793zM11.379 5.793L3 14.172V17h2.828l8.38-8.379-2.83-2.828z" />
-                      </svg>
-                    </button>
-                    <button
-                      type="button"
-                      onclick="eliminarLinea('${ub.id}', '${it.id}')"
-                      class="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 inline-flex items-center justify-center ml-0.5"
-                      title="Eliminar línea"
-                      aria-label="Eliminar línea">
-                      <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" viewBox="0 0 20 20" fill="currentColor">
-                        <path fill-rule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v6a1 1 0 102 0V8a1 1 0 00-1-1z" clip-rule="evenodd" />
-                      </svg>
-                    </button>
-                  </td>
-                </tr>
-              `;
-            }).join('')
-          : `
-              <tr>
-                <td colspan="8" class="py-6 px-3 text-center text-xs text-slate-400">
-                  ${soloDup ? 'No hay referencias duplicadas en esta ubicación.' : 'Sin líneas cargadas en esta ubicación.'}
-                </td>
-              </tr>
-            `;
-
-        const paginacionHtml = `
-          <div class="mt-3 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
-            <span>
-              Mostrando <strong>${visibles.length}</strong> de <strong>${itemsFiltrados.length}</strong> líneas
-              ${restantes > 0 ? `(quedan <strong>${restantes}</strong> por mostrar)` : ''}
-            </span>
-            <div class="flex items-center gap-2">
-              ${
-                restantes > 0
-                  ? `<button type="button" onclick="cargarMasLineas('${ub.id}')" class="px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-semibold">
-                       Cargar más (${Math.min(PAGE_SIZE, restantes)})
-                     </button>`
-                  : ''
-              }
-              ${
-                itemsFiltrados.length > PAGE_SIZE && visibles.length > PAGE_SIZE
-                  ? `<button type="button" onclick="resetearLimiteLineas('${ub.id}')" class="px-2.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold text-slate-700">
-                       Ver primeras 100
-                     </button>`
-                  : ''
-              }
-            </div>
-          </div>
-        `;
-
-        const formularioHtml = ub.cerrada
-          ? `
-              <div class="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-xs font-medium flex flex-wrap items-center justify-between gap-2">
-                <span>Esta ubicación está <strong>CERRADA</strong> para nuevas cargas.</span>
-                <button type="button" onclick="toggleCerrarUbicacion('${ub.id}')" class="px-2.5 py-1 rounded bg-amber-200/70 hover:bg-amber-200 text-amber-950 font-bold text-xs">
-                  Reabrir para agregar
-                </button>
-              </div>
-            `
-          : `
-              <form onsubmit="agregarLinea(event, '${ub.id}')" class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 bg-slate-50 p-3 rounded-xl border border-slate-200">
-                <div class="sm:col-span-3">
-                  <label class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Referencia *</label>
-                  <input
-                    id="ref-${ub.id}"
-                    type="text"
-                    required
-                    placeholder="Ej. CAM-102"
-                    class="w-full px-3 py-2.5 rounded-lg border border-slate-300 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                  />
-                </div>
-
-                <div class="sm:col-span-3">
-                  <label class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Código de barras</label>
-                  <div class="flex gap-1.5">
-                    <input
-                      id="bar-${ub.id}"
-                      type="text"
-                      placeholder="Opcional"
-                      class="flex-1 min-w-0 px-3 py-2.5 rounded-lg border border-slate-300 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    />
-                    <button
-                      type="button"
-                      onclick="abrirEscanerCodigo('bar-${ub.id}')"
-                      class="px-3 py-2.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold whitespace-nowrap">
-                      Escanear
-                    </button>
-                  </div>
-                </div>
-
-                <div class="grid grid-cols-2 gap-2 sm:col-span-4">
-                  <div>
-                    <label class="block text-[11px] font-bold uppercase text-indigo-700 mb-1">Docenas</label>
-                    <input
-                      id="doc-${ub.id}"
-                      type="number"
-                      min="0"
-                      step="1"
-                      placeholder="0"
-                      class="w-full px-3 py-2.5 rounded-lg border border-slate-300 bg-white text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    />
-                  </div>
-                  <div>
-                    <label class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Unidades</label>
-                    <input
-                      id="uni-${ub.id}"
-                      type="number"
-                      min="0"
-                      step="1"
-                      placeholder="0"
-                      class="w-full px-3 py-2.5 rounded-lg border border-slate-300 bg-white text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    />
-                  </div>
-                </div>
-
-                <div class="sm:col-span-2 flex flex-col justify-end">
-                  <button
-                    type="submit"
-                    class="w-full px-3 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold transition">
-                    + Agregar
-                  </button>
-                </div>
-
-                <div class="sm:col-span-12 text-[11px] text-slate-500 flex items-center justify-between pt-0.5">
-                  <span>Fecha y hora se guardan automáticamente al agregar.</span>
-                </div>
-              </form>
-            `;
-
-        return `
-          <article id="card-ub-${escapeHtml(ub.id)}" class="bg-white rounded-xl p-3.5 sm:p-4 border border-slate-200 shadow-sm space-y-3">
-            <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5">
-              <div class="min-w-0">
-                <div class="flex items-center gap-2 flex-wrap">
-                  <h2 class="text-base sm:text-lg font-extrabold text-slate-900 break-words">${escapeHtml(ub.nombre)}</h2>
-                  <span class="text-xs px-2.5 py-0.5 rounded-full font-bold ${
-                    ub.cerrada
-                      ? 'bg-rose-100 text-rose-700'
-                      : 'bg-emerald-100 text-emerald-700'
-                  }">
-                    ${ub.cerrada ? 'Cerrada' : 'Abierta'}
-                  </span>
-                </div>
-                <p class="text-xs text-slate-600 mt-1">
-                  <strong>${ub.items.length}</strong> líneas • Docenas: <strong class="text-indigo-700">${totalUbDocenas}</strong> • Unidades: <strong>${totalUbUnidades}</strong> • Total: <strong class="text-emerald-700">${totalUbCantidad}</strong>
-                </p>
-              </div>
-
-              <div class="grid grid-cols-2 sm:flex items-center gap-1.5 sm:gap-2 shrink-0">
-                <button
-                  type="button"
-                  onclick="toggleSoloDuplicados('${ub.id}')"
-                  class="px-2.5 py-2 rounded-lg border text-xs font-semibold ${
-                    soloDup
-                      ? 'border-amber-400 bg-amber-100 text-amber-900'
-                      : 'border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-700'
-                  }">
-                  Dup (${totalDuplicados})
-                </button>
-                <button
-                  type="button"
-                  onclick="exportarUbicacionExcel('${ub.id}')"
-                  class="px-2.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold">
-                  Excel
-                </button>
-                <button
-                  type="button"
-                  onclick="toggleCerrarUbicacion('${ub.id}')"
-                  class="px-2.5 py-2 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs font-semibold">
-                  ${ub.cerrada ? 'Reabrir' : 'Cerrar'}
-                </button>
-                <button
-                  type="button"
-                  onclick="eliminarUbicacion('${ub.id}')"
-                  class="px-2.5 py-2 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold">
-                  Eliminar
-                </button>
-              </div>
-            </div>
-
-            ${formularioHtml}
-
-            <div class="overflow-x-auto -mx-1 sm:mx-0">
-              <table class="w-full text-left border-collapse">
-                <thead>
-                  <tr class="border-b border-slate-200 text-[10px] sm:text-[11px] font-bold uppercase text-slate-500">
-                    <th class="py-2 px-2">#</th>
-                    <th class="py-2 px-2">Referencia</th>
-                    <th class="py-2 px-2">Código</th>
-                    <th class="py-2 px-2 text-right">Doc.</th>
-                    <th class="py-2 px-2 text-right">Und.</th>
-                    <th class="py-2 px-2 text-right">Cant.</th>
-                    <th class="py-2 px-2">Fecha/Hora</th>
-                    <th class="py-2 px-2 text-right">Acción</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${filasHtml}
-                </tbody>
-              </table>
-            </div>
-
-            ${paginacionHtml}
-          </article>
-        `;
-      }).join('');
-    }
-
-    function limpiarNombreArchivo(texto) {
-      return String(texto || 'inventario')
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .replace(/[^a-zA-Z0-9_-]+/g, '_')
-        .replace(/^_+|_+$/g, '') || 'inventario';
-    }
-
-    function descargarFilasExcel(filas, nombreArchivo) {
-      if (!filas || filas.length === 0) {
-        alert('No hay datos para exportar a Excel.');
-        return;
-      }
-      if (typeof XLSX === 'undefined') {
-        alert('No se cargó la librería de Excel.');
-        return;
-      }
-
-      const worksheet = XLSX.utils.json_to_sheet(filas);
-      const workbook = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(workbook, worksheet, 'Inventario');
-      XLSX.writeFile(workbook, nombreArchivo, { bookType: 'xlsx', type: 'binary' });
-    }
-
-    function exportarUbicacionExcel(ubId) {
-      const ub = state.ubicaciones.find(u => String(u.id) === String(ubId));
-      if (!ub) return;
-
-      const filas = ub.items.map((it, index) => ({
-        Nro: index + 1,
-        Ubicacion: ub.nombre,
-        Estado_Ubicacion: ub.cerrada ? 'Cerrada' : 'Abierta',
-        Referencia: it.referencia || '',
-        Codigo_Barras: it.codigoBarras || '',
-        Docenas: obtenerDocenasItem(it),
-        Unidades: obtenerUnidadesItem(it),
-        Cantidad: obtenerCantidadItem(it),
-        Fecha_Hora: it.fecha || ''
-      }));
-
-      descargarFilasExcel(filas, `inventario_${limpiarNombreArchivo(ub.nombre)}.xlsx`);
-    }
-
-    function exportarTodoExcel() {
-      const filas = [];
-      let contador = 1;
-
-      for (const ub of state.ubicaciones) {
-        for (const it of ub.items) {
-          filas.push({
-            Nro: contador++,
-            Ubicacion: ub.nombre,
-            Estado_Ubicacion: ub.cerrada ? 'Cerrada' : 'Abierta',
-            Referencia: it.referencia || '',
-            Codigo_Barras: it.codigoBarras || '',
-            Docenas: obtenerDocenasItem(it),
-            Unidades: obtenerUnidadesItem(it),
-            Cantidad: obtenerCantidadItem(it),
-            Fecha_Hora: it.fecha || ''
-          });
-        }
-      }
-
-      descargarFilasExcel(filas, 'inventario_general_ropa.xlsx');
-    }
-
-    (function initScanner() {
-      let html5QrCode = null;
-      let targetInputId = null;
-
-      function stopScanner() {
-        const modal = document.getElementById('mn-scanner-modal');
-        const statusEl = document.getElementById('mn-scanner-status');
-
-        if (html5QrCode && html5QrCode.isScanning) {
-          html5QrCode.stop().then(() => {
-            html5QrCode.clear();
-          }).catch(() => {});
-        }
-        if (modal) {
-          modal.classList.remove('active');
-          modal.setAttribute('aria-hidden', 'true');
-        }
-        if (statusEl) {
-          statusEl.textContent = 'Apunta la cámara trasera al código de barras...';
-        }
-      }
-
-      window.abrirEscanerCodigo = function (inputId) {
-        targetInputId = inputId;
-        const modal = document.getElementById('mn-scanner-modal');
-        const statusEl = document.getElementById('mn-scanner-status');
-
-        if (!modal || typeof Html5Qrcode === 'undefined') {
-          alert('El escáner no está disponible en este dispositivo.');
-          return;
-        }
-
-        modal.classList.add('active');
-        modal.setAttribute('aria-hidden', 'false');
-
-        if (!html5QrCode) {
-          html5QrCode = new Html5Qrcode('mn-reader');
-        }
-
-        html5QrCode.start(
-          { facingMode: 'environment' },
-          {
-            fps: 12,
-            qrbox: { width: 250, height: 130 },
-            aspectRatio: 1.333
-          },
-          (decodedText) => {
-            const inputEl = document.getElementById(targetInputId);
-            if (inputEl) {
-              inputEl.value = decodedText.trim();
-              inputEl.dispatchEvent(new Event('input', { bubbles: true }));
-              inputEl.dispatchEvent(new Event('change', { bubbles: true }));
-            }
-            if (navigator.vibrate) {
-              navigator.vibrate(120);
-            }
-            stopScanner();
-          },
-          () => {}
-        ).catch((err) => {
-          console.error('Error al iniciar cámara:', err);
-          if (statusEl) {
-            statusEl.textContent = 'No se pudo acceder a la cámara. Revisa los permisos o escribe el código manualmente.';
-          }
-        });
-      };
-
-      document.addEventListener('DOMContentLoaded', () => {
-        const closeBtn = document.getElementById('mn-close-scanner');
-        if (closeBtn) {
-          closeBtn.addEventListener('click', stopScanner);
-        }
-      });
-    })();
-
-    cargarEstadoLocal();
-    renderApp();
-    conectarFirebase();
-  </script>
-</body>
-</html>
