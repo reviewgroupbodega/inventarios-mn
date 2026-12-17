@@ -90,7 +90,7 @@
               Modo Local
             </button>
             <span id="badge-sync-status" class="text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700 font-medium">
-              Listo
+              Conectando...
             </span>
             <button
               type="button"
@@ -274,7 +274,7 @@
       } else {
         btnCloud.textContent = 'Modo Local';
         btnCloud.className = 'text-[11px] px-2.5 py-0.5 rounded-full font-semibold border transition cursor-pointer bg-amber-500/20 text-amber-200 border-amber-400/30';
-        badgeSync.textContent = lastCloudError ? `Error nube: ${lastCloudError}` : 'Listo';
+        badgeSync.textContent = lastCloudError ? `Error: ${lastCloudError}` : (sincronizando ? 'Conectando...' : 'Listo');
         badgeSync.className = lastCloudError
           ? 'text-[11px] px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-200 border border-rose-400/30 font-medium'
           : 'text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700 font-medium';
@@ -477,6 +477,7 @@
     function aplicarDatosRemotos(data) {
       if (!data || typeof data !== 'object') return;
       remoteDocReceived = true;
+      cloudActive = true;
       lastCloudError = '';
       const limitsPrevios = new Map(state.ubicaciones.map(u => [String(u.id), u.limitVisible || PAGE_SIZE]));
       const listaCruda = extraerUbicacionesDeDocumento(data);
@@ -499,6 +500,7 @@
 
       guardarEstadoLocal();
       renderApp();
+      actualizarIndicadoresNube(false);
     }
 
     function forzarRecargaNube() {
@@ -512,21 +514,27 @@
       db.collection(FIRESTORE_COLLECTION).doc(roomId).get({ source: 'server' })
         .then((snap) => {
           if (snap.exists) {
-            cloudActive = true;
             aplicarDatosRemotos(snap.data() || {});
+          } else {
+            cloudActive = true;
+            actualizarIndicadoresNube(false);
           }
-          actualizarIndicadoresNube(false);
         })
         .catch(() => {
           db.collection(FIRESTORE_COLLECTION).doc(roomId).get()
             .then((snap) => {
               if (snap.exists) {
-                cloudActive = true;
                 aplicarDatosRemotos(snap.data() || {});
+              } else {
+                cloudActive = true;
+                actualizarIndicadoresNube(false);
               }
-              actualizarIndicadoresNube(false);
             })
-            .catch(() => actualizarIndicadoresNube(false));
+            .catch((err) => {
+              cloudActive = false;
+              lastCloudError = err && err.code ? err.code : 'lectura';
+              actualizarIndicadoresNube(false);
+            });
         });
     }
 
@@ -558,17 +566,18 @@
           unsubscribeSnapshot();
         }
 
-        cloudActive = true;
         lastCloudError = '';
         actualizarIndicadoresNube(true);
 
         const docRef = db.collection(FIRESTORE_COLLECTION).doc(roomId);
 
         docRef.get().then((snap) => {
+          cloudActive = true;
           if (snap.exists) {
             aplicarDatosRemotos(snap.data() || {});
+          } else {
+            actualizarIndicadoresNube(false);
           }
-          actualizarIndicadoresNube(false);
         }).catch((err) => {
           console.error('Error leyendo documento inicial:', err);
           cloudActive = false;
@@ -583,8 +592,9 @@
             aplicarDatosRemotos(docSnap.data() || {});
           } else if (remoteDocReceived && state.ubicaciones.length > 0) {
             guardarEstado(true);
+          } else {
+            actualizarIndicadoresNube(false);
           }
-          actualizarIndicadoresNube(false);
         }, (err) => {
           console.error('Error escuchando cambios en tiempo real:', err);
           cloudActive = false;
@@ -1320,3 +1330,34 @@
             const inputEl = document.getElementById(targetInputId);
             if (inputEl) {
               inputEl.value = decodedText.trim();
+              inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+              inputEl.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+            if (navigator.vibrate) {
+              navigator.vibrate(120);
+            }
+            stopScanner();
+          },
+          () => {}
+        ).catch((err) => {
+          console.error('Error al iniciar cámara:', err);
+          if (statusEl) {
+            statusEl.textContent = 'No se pudo acceder a la cámara. Revisa los permisos o escribe el código manualmente.';
+          }
+        });
+      };
+
+      document.addEventListener('DOMContentLoaded', () => {
+        const closeBtn = document.getElementById('mn-close-scanner');
+        if (closeBtn) {
+          closeBtn.addEventListener('click', stopScanner);
+        }
+      });
+    })();
+
+    cargarEstadoLocal();
+    renderApp();
+    conectarFirebase();
+  </script>
+</body>
+</html>
