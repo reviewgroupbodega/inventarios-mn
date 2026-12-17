@@ -212,6 +212,7 @@
     let unsubscribeSnapshot = null;
     let cloudActive = false;
     let remoteDocReceived = false;
+    let lastCloudError = '';
 
     function cargarConfigNube() {
       try {
@@ -249,8 +250,10 @@
       } else {
         btnCloud.textContent = 'Modo Local';
         btnCloud.className = 'text-[11px] px-2.5 py-0.5 rounded-full font-semibold border transition cursor-pointer bg-amber-500/20 text-amber-200 border-amber-400/30';
-        badgeSync.textContent = 'Listo';
-        badgeSync.className = 'text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700 font-medium';
+        badgeSync.textContent = lastCloudError ? `Error nube: ${lastCloudError}` : 'Listo';
+        badgeSync.className = lastCloudError
+          ? 'text-[11px] px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-200 border border-rose-400/30 font-medium'
+          : 'text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700 font-medium';
       }
     }
 
@@ -390,9 +393,11 @@
           updatedAt: Date.now()
         };
         await db.collection(FIRESTORE_COLLECTION).doc(roomId).set(payload, { merge: true });
+        lastCloudError = '';
         actualizarIndicadoresNube(false);
       } catch (err) {
         console.error('Error al sincronizar con Firestore:', err);
+        lastCloudError = err && err.code ? err.code : 'escritura';
         actualizarIndicadoresNube(false);
       }
     }
@@ -409,6 +414,7 @@
     function aplicarDatosRemotos(data) {
       if (!data || typeof data !== 'object') return;
       remoteDocReceived = true;
+      lastCloudError = '';
       const limitsPrevios = new Map(state.ubicaciones.map(u => [String(u.id), u.limitVisible || PAGE_SIZE]));
       const listaCruda = extraerUbicacionesDeDocumento(data);
       const deletedIds = Array.isArray(data.deletedLocationIds) ? data.deletedLocationIds : [];
@@ -436,6 +442,7 @@
       const cfg = cargarConfigNube();
       if (!cfg.apiKey || !cfg.projectId || typeof firebase === 'undefined') {
         cloudActive = false;
+        lastCloudError = 'sdk';
         actualizarIndicadoresNube(false);
         return;
       }
@@ -460,6 +467,7 @@
         }
 
         cloudActive = true;
+        lastCloudError = '';
         actualizarIndicadoresNube(true);
 
         const docRef = db.collection(FIRESTORE_COLLECTION).doc(roomId);
@@ -469,12 +477,16 @@
             aplicarDatosRemotos(snap.data() || {});
           }
           actualizarIndicadoresNube(false);
-        }).catch(() => {
+        }).catch((err) => {
+          console.error('Error leyendo documento inicial:', err);
+          cloudActive = false;
+          lastCloudError = err && err.code ? err.code : 'lectura';
           actualizarIndicadoresNube(false);
         });
 
         unsubscribeSnapshot = docRef.onSnapshot((docSnap) => {
           cloudActive = true;
+          lastCloudError = '';
           if (docSnap.exists) {
             aplicarDatosRemotos(docSnap.data() || {});
           } else if (remoteDocReceived && state.ubicaciones.length > 0) {
@@ -484,11 +496,13 @@
         }, (err) => {
           console.error('Error escuchando cambios en tiempo real:', err);
           cloudActive = false;
+          lastCloudError = err && err.code ? err.code : 'snapshot';
           actualizarIndicadoresNube(false);
         });
       } catch (err) {
         console.error('Error inicializando Firebase:', err);
         cloudActive = false;
+        lastCloudError = err && err.code ? err.code : 'init';
         actualizarIndicadoresNube(false);
       }
     }
