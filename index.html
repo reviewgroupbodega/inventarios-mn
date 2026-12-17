@@ -29,7 +29,7 @@
       -webkit-tap-highlight-color: transparent;
     }
 
-    .ref-code, .barcode-code {
+    .ref-code, .barcode-code, .date-code {
       white-space: nowrap;
       font-variant-numeric: tabular-nums;
     }
@@ -90,7 +90,7 @@
               Listo
             </span>
           </div>
-          <p class="text-xs text-slate-300 truncate">Control de bodega de ropa • Sincronización en vivo • Bloques de 100 líneas</p>
+          <p class="text-xs text-slate-300 truncate">Control de bodega de ropa • Docenas y unidades • Bloques de 100 líneas</p>
         </div>
       </div>
 
@@ -214,6 +214,18 @@
     let remoteDocReceived = false;
     let lastCloudError = '';
 
+    function obtenerFechaHoraActual() {
+      const ahora = new Date();
+      return ahora.toLocaleString('es-ES', {
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit'
+      });
+    }
+
     function cargarConfigNube() {
       try {
         const rawSaved = localStorage.getItem(CLOUD_CFG_KEY);
@@ -257,13 +269,40 @@
       }
     }
 
-    function obtenerCantidadItem(it) {
+    function obtenerDocenasItem(it) {
       if (!it || typeof it !== 'object') return 0;
+      if (it.dozens !== undefined && it.dozens !== null && it.dozens !== '') {
+        return Number(it.dozens) || 0;
+      }
+      if (it.docenas !== undefined && it.docenas !== null && it.docenas !== '') {
+        return Number(it.docenas) || 0;
+      }
       if (it.cantidad !== undefined && it.cantidad !== null && it.cantidad !== '') {
         return Number(it.cantidad) || 0;
       }
-      if (it.dozens !== undefined && it.dozens !== null && it.dozens !== '') {
-        return Number(it.dozens) || 0;
+      return 0;
+    }
+
+    function obtenerUnidadesItem(it) {
+      if (!it || typeof it !== 'object') return 0;
+      if (it.units !== undefined && it.units !== null && it.units !== '') {
+        return Number(it.units) || 0;
+      }
+      if (it.unidades !== undefined && it.unidades !== null && it.unidades !== '') {
+        return Number(it.unidades) || 0;
+      }
+      return 0;
+    }
+
+    function obtenerCantidadItem(it) {
+      if (!it || typeof it !== 'object') return 0;
+      const docenas = obtenerDocenasItem(it);
+      const unidades = obtenerUnidadesItem(it);
+      if (it.dozens !== undefined || it.docenas !== undefined || it.units !== undefined || it.unidades !== undefined) {
+        return docenas + unidades;
+      }
+      if (it.cantidad !== undefined && it.cantidad !== null && it.cantidad !== '') {
+        return Number(it.cantidad) || 0;
       }
       if (it.qty !== undefined && it.qty !== null && it.qty !== '') {
         return Number(it.qty) || 0;
@@ -278,17 +317,23 @@
         const codigoBarras = String(obj.codigoBarras ?? obj.barcode ?? '').trim();
         const desc = String(obj.desc ?? obj.descripcion ?? '').trim();
         const referencia = String(obj.referencia ?? obj.ref ?? desc ?? codigoBarras ?? `ITEM-${idx + 1}`).trim();
+        const dozens = obtenerDocenasItem(obj);
+        const units = obtenerUnidadesItem(obj);
         const cantidad = obtenerCantidadItem(obj);
+        const fecha = String(obj.fecha ?? obj.fechaHora ?? obj.createdAt ?? '').trim();
 
         return {
           ...obj,
           id: obj.id || ('it_' + Date.now() + '_' + idx + '_' + Math.random().toString(36).slice(2, 5)),
           referencia,
+          ref: obj.ref ?? referencia,
           codigoBarras,
+          barcode: codigoBarras,
           desc: desc || referencia,
+          dozens,
+          units,
           cantidad,
-          dozens: cantidad,
-          fecha: obj.fecha || obj.createdAt || ''
+          fecha
         };
       });
     }
@@ -309,6 +354,7 @@
             ...obj,
             id,
             nombre,
+            name: nombre,
             cerrada,
             closed: cerrada,
             limitVisible: Number(obj.limitVisible) > 0 ? Number(obj.limitVisible) : PAGE_SIZE,
@@ -351,6 +397,8 @@
 
     function serializarUbicacionParaNube(ub) {
       const itemsNube = ub.items.map(it => {
+        const dozens = obtenerDocenasItem(it);
+        const units = obtenerUnidadesItem(it);
         const cant = obtenerCantidadItem(it);
         const ref = String(it.referencia ?? it.desc ?? it.barcode ?? '').trim();
         const bar = String(it.codigoBarras ?? it.barcode ?? '').trim();
@@ -358,11 +406,13 @@
           ...it,
           id: it.id,
           referencia: ref,
+          ref,
           desc: it.desc !== undefined ? it.desc : ref,
           barcode: bar,
           codigoBarras: bar,
+          dozens,
+          units,
           cantidad: cant,
-          dozens: cant,
           fecha: it.fecha || ''
         };
       });
@@ -371,6 +421,7 @@
         ...ub,
         id: ub.id,
         nombre: ub.nombre,
+        name: ub.nombre,
         cerrada: Boolean(ub.cerrada),
         closed: Boolean(ub.cerrada),
         items: itemsNube
@@ -566,6 +617,7 @@
       state.ubicaciones.unshift({
         id: newId,
         nombre,
+        name: nombre,
         cerrada: false,
         closed: false,
         limitVisible: PAGE_SIZE,
@@ -617,36 +669,42 @@
 
       const refInput = document.getElementById(`ref-${ubId}`);
       const barInput = document.getElementById(`bar-${ubId}`);
-      const cantInput = document.getElementById(`cant-${ubId}`);
+      const docInput = document.getElementById(`doc-${ubId}`);
+      const uniInput = document.getElementById(`uni-${ubId}`);
 
       const referencia = (refInput ? refInput.value : '').trim();
       const codigoBarras = (barInput ? barInput.value : '').trim();
-      const cantidad = Number(cantInput ? cantInput.value : 0);
+      const dozens = Number(docInput && docInput.value !== '' ? docInput.value : 0) || 0;
+      const units = Number(uniInput && uniInput.value !== '' ? uniInput.value : 0) || 0;
 
       if (!referencia && !codigoBarras) {
         alert('Ingresa al menos una referencia o un código de barras.');
         return;
       }
-      if (!Number.isFinite(cantidad) || cantidad <= 0) {
-        alert('Ingresa una cantidad mayor a 0.');
+      if (dozens <= 0 && units <= 0) {
+        alert('Ingresa al menos una docena o una unidad.');
         return;
       }
 
+      const cantidad = dozens + units;
       const refFinal = referencia || codigoBarras;
       ub.items.push({
         id: 'itm_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
         referencia: refFinal,
+        ref: refFinal,
         desc: refFinal,
         codigoBarras,
         barcode: codigoBarras,
+        dozens,
+        units,
         cantidad,
-        dozens: cantidad,
-        fecha: new Date().toLocaleString()
+        fecha: obtenerFechaHoraActual()
       });
 
       if (refInput) refInput.value = '';
       if (barInput) barInput.value = '';
-      if (cantInput) cantInput.value = '';
+      if (docInput) docInput.value = '';
+      if (uniInput) uniInput.value = '';
 
       renderApp();
       guardarEstado(true);
@@ -735,29 +793,39 @@
           : ub.items;
 
         const totalUbCantidad = ub.items.reduce((acc, it) => acc + obtenerCantidadItem(it), 0);
+        const totalUbDocenas = ub.items.reduce((acc, it) => acc + obtenerDocenasItem(it), 0);
+        const totalUbUnidades = ub.items.reduce((acc, it) => acc + obtenerUnidadesItem(it), 0);
         const limit = ub.limitVisible || PAGE_SIZE;
         const visibles = itemsFiltrados.slice(0, limit);
         const restantes = Math.max(0, itemsFiltrados.length - visibles.length);
 
         const filasHtml = visibles.length > 0
-          ? visibles.map((it, idx) => `
-              <tr class="border-b border-slate-100 hover:bg-slate-50">
-                <td class="py-2.5 px-2.5 text-xs text-slate-400 font-medium">${idx + 1}</td>
-                <td class="py-2.5 px-2.5 text-sm font-bold text-slate-900 ref-code">${escapeHtml(it.referencia)}</td>
-                <td class="py-2.5 px-2.5 text-xs text-slate-600 barcode-code">${escapeHtml(it.codigoBarras || '—')}</td>
-                <td class="py-2.5 px-2.5 text-sm font-extrabold text-emerald-700 text-right">${obtenerCantidadItem(it)}</td>
-                <td class="py-2.5 px-2 text-right">
-                  ${
-                    ub.cerrada
-                      ? '<span class="text-[11px] text-slate-400">Cerrada</span>'
-                      : `<button type="button" onclick="eliminarLinea('${ub.id}', '${it.id}')" class="px-2 py-1 rounded text-xs font-semibold text-rose-600 hover:bg-rose-50">Quitar</button>`
-                  }
-                </td>
-              </tr>
-            `).join('')
+          ? visibles.map((it, idx) => {
+              const docVal = obtenerDocenasItem(it);
+              const uniVal = obtenerUnidadesItem(it);
+              const cantVal = obtenerCantidadItem(it);
+              return `
+                <tr class="border-b border-slate-100 hover:bg-slate-50">
+                  <td class="py-2.5 px-2 text-xs text-slate-400 font-medium">${idx + 1}</td>
+                  <td class="py-2.5 px-2 text-sm font-bold text-slate-900 ref-code">${escapeHtml(it.referencia)}</td>
+                  <td class="py-2.5 px-2 text-xs text-slate-600 barcode-code">${escapeHtml(it.codigoBarras || '—')}</td>
+                  <td class="py-2.5 px-2 text-xs font-semibold text-indigo-700 text-right">${docVal}</td>
+                  <td class="py-2.5 px-2 text-xs font-semibold text-slate-700 text-right">${uniVal}</td>
+                  <td class="py-2.5 px-2 text-sm font-extrabold text-emerald-700 text-right">${cantVal}</td>
+                  <td class="py-2.5 px-2 text-[11px] text-slate-500 date-code">${escapeHtml(it.fecha || '—')}</td>
+                  <td class="py-2.5 px-2 text-right">
+                    ${
+                      ub.cerrada
+                        ? '<span class="text-[11px] text-slate-400">Cerrada</span>'
+                        : `<button type="button" onclick="eliminarLinea('${ub.id}', '${it.id}')" class="px-2 py-1 rounded text-xs font-semibold text-rose-600 hover:bg-rose-50">Quitar</button>`
+                    }
+                  </td>
+                </tr>
+              `;
+            }).join('')
           : `
               <tr>
-                <td colspan="5" class="py-6 px-3 text-center text-xs text-slate-400">
+                <td colspan="8" class="py-6 px-3 text-center text-xs text-slate-400">
                   Sin líneas cargadas en esta ubicación.
                 </td>
               </tr>
@@ -796,7 +864,7 @@
             `
           : `
               <form onsubmit="agregarLinea(event, '${ub.id}')" class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 bg-slate-50 p-3 rounded-xl border border-slate-200">
-                <div class="sm:col-span-4">
+                <div class="sm:col-span-3">
                   <label class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Referencia *</label>
                   <input
                     id="ref-${ub.id}"
@@ -807,35 +875,47 @@
                   />
                 </div>
 
-                <div class="sm:col-span-4">
+                <div class="sm:col-span-3">
                   <label class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Código de barras</label>
                   <div class="flex gap-1.5">
                     <input
                       id="bar-${ub.id}"
                       type="text"
-                      placeholder="Opcional o escanear"
+                      placeholder="Opcional"
                       class="flex-1 min-w-0 px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
                     />
                     <button
                       type="button"
                       onclick="abrirEscanerCodigo('bar-${ub.id}')"
-                      class="px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold whitespace-nowrap">
+                      class="px-2.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold whitespace-nowrap">
                       Escanear
                     </button>
                   </div>
                 </div>
 
-                <div class="sm:col-span-2">
-                  <label class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Cantidad *</label>
-                  <input
-                    id="cant-${ub.id}"
-                    type="number"
-                    min="1"
-                    step="1"
-                    required
-                    placeholder="0"
-                    class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                  />
+                <div class="grid grid-cols-2 gap-2 sm:col-span-4">
+                  <div>
+                    <label class="block text-[11px] font-bold uppercase text-indigo-700 mb-1">Docenas</label>
+                    <input
+                      id="doc-${ub.id}"
+                      type="number"
+                      min="0"
+                      step="1"
+                      placeholder="0"
+                      class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                  <div>
+                    <label class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Unidades</label>
+                    <input
+                      id="uni-${ub.id}"
+                      type="number"
+                      min="0"
+                      step="1"
+                      placeholder="0"
+                      class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
                 </div>
 
                 <div class="sm:col-span-2 flex items-end">
@@ -863,7 +943,7 @@
                   </span>
                 </div>
                 <p class="text-xs text-slate-600 mt-1">
-                  <strong>${ub.items.length}</strong> líneas • Total en ubicación: <strong class="text-emerald-700">${totalUbCantidad}</strong>
+                  <strong>${ub.items.length}</strong> líneas • Docenas: <strong class="text-indigo-700">${totalUbDocenas}</strong> • Unidades: <strong>${totalUbUnidades}</strong> • Total: <strong class="text-emerald-700">${totalUbCantidad}</strong>
                 </p>
               </div>
 
@@ -895,10 +975,13 @@
               <table class="w-full text-left border-collapse">
                 <thead>
                   <tr class="border-b border-slate-200 text-[11px] font-bold uppercase text-slate-500">
-                    <th class="py-2 px-2.5">#</th>
-                    <th class="py-2 px-2.5">Referencia</th>
-                    <th class="py-2 px-2.5">Código de barras</th>
-                    <th class="py-2 px-2.5 text-right">Cantidad</th>
+                    <th class="py-2 px-2">#</th>
+                    <th class="py-2 px-2">Referencia</th>
+                    <th class="py-2 px-2">Código de barras</th>
+                    <th class="py-2 px-2 text-right">Docenas</th>
+                    <th class="py-2 px-2 text-right">Unidades</th>
+                    <th class="py-2 px-2 text-right">Cantidad</th>
+                    <th class="py-2 px-2">Fecha y hora</th>
                     <th class="py-2 px-2 text-right">Acción</th>
                   </tr>
                 </thead>
@@ -948,8 +1031,10 @@
         Estado_Ubicacion: ub.cerrada ? 'Cerrada' : 'Abierta',
         Referencia: it.referencia || '',
         Codigo_Barras: it.codigoBarras || '',
+        Docenas: obtenerDocenasItem(it),
+        Unidades: obtenerUnidadesItem(it),
         Cantidad: obtenerCantidadItem(it),
-        Fecha_Registro: it.fecha || ''
+        Fecha_Hora: it.fecha || ''
       }));
 
       descargarFilasExcel(filas, `inventario_${limpiarNombreArchivo(ub.nombre)}.xlsx`);
@@ -967,8 +1052,10 @@
             Estado_Ubicacion: ub.cerrada ? 'Cerrada' : 'Abierta',
             Referencia: it.referencia || '',
             Codigo_Barras: it.codigoBarras || '',
+            Docenas: obtenerDocenasItem(it),
+            Unidades: obtenerUnidadesItem(it),
             Cantidad: obtenerCantidadItem(it),
-            Fecha_Registro: it.fecha || ''
+            Fecha_Hora: it.fecha || ''
           });
         }
       }
