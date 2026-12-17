@@ -350,17 +350,34 @@
       });
     }
 
+    function extraerItemsDeObjeto(obj) {
+      if (!obj || typeof obj !== 'object') return [];
+      const lista = [];
+      if (Array.isArray(obj.items)) {
+        lista.push(...obj.items);
+      } else if (Array.isArray(obj.lines)) {
+        lista.push(...obj.lines);
+      } else if (Array.isArray(obj.entries)) {
+        lista.push(...obj.entries);
+      }
+      if (Array.isArray(obj.chunks)) {
+        for (const ch of obj.chunks) {
+          if (ch && Array.isArray(ch.items)) lista.push(...ch.items);
+          else if (Array.isArray(ch)) lista.push(...ch);
+        }
+      }
+      return lista;
+    }
+
     function normalizarUbicaciones(rawList, deletedIdsSet = new Set()) {
       if (!Array.isArray(rawList)) return [];
       return rawList
         .map((u, idx) => {
           const obj = (u && typeof u === 'object') ? u : {};
-          const id = String(obj.id || ('loc_' + Date.now() + '_' + idx + '_' + Math.random().toString(36).slice(2, 5)));
+          const id = String(obj.id || obj.docId || ('loc_' + Date.now() + '_' + idx + '_' + Math.random().toString(36).slice(2, 5)));
           const nombre = String(obj.nombre ?? obj.name ?? obj.title ?? obj.label ?? obj.locationName ?? `Ubicación ${idx + 1}`).trim();
           const cerrada = Boolean(obj.cerrada ?? obj.closed ?? obj.isClosed ?? false);
-          const itemsFuente = Array.isArray(obj.items)
-            ? obj.items
-            : (Array.isArray(obj.lines) ? obj.lines : (Array.isArray(obj.entries) ? obj.entries : []));
+          const itemsFuente = extraerItemsDeObjeto(obj);
 
           return {
             ...obj,
@@ -430,7 +447,6 @@
       });
 
       return {
-        ...ub,
         id: ub.id,
         nombre: ub.nombre,
         name: ub.nombre,
@@ -449,13 +465,37 @@
 
       try {
         actualizarIndicadoresNube(true);
+        const docRef = db.collection(FIRESTORE_COLLECTION).doc(roomId);
         const payload = {
           ...(state.extraDocFields || {}),
           locations: state.ubicaciones.map(serializarUbicacionParaNube),
           deletedLocationIds: Array.isArray(state.deletedLocationIds) ? state.deletedLocationIds : [],
           updatedAt: Date.now()
         };
-        await db.collection(FIRESTORE_COLLECTION).doc(roomId).set(payload, { merge: true });
+        await docRef.set(payload, { merge: true });
+
+        // También actualiza los documentos correspondientes en la subcolección locations si existen
+        const subSnap = await docRef.collection('locations').get();
+        if (!subSnap.empty) {
+          const mapPorId = new Map(state.ubicaciones.map(u => [String(u.id), serializarUbicacionParaNube(u)]));
+          const deletedSet = new Set((state.deletedLocationIds || []).map(String));
+          for (const d of subSnap.docs) {
+            if (deletedSet.has(String(d.id))) continue;
+            const match = mapPorId.get(String(d.id));
+            if (match) {
+              await d.ref.set({
+                id: match.id,
+                nombre: match.nombre,
+                name: match.name,
+                cerrada: match.cerrada,
+                closed: match.closed,
+                items: match.items,
+                updatedAt: Date.now()
+              }, { merge: true });
+            }
+          }
+        }
+
         lastCloudError = '';
         actualizarIndicadoresNube(false);
       } catch (err) {
@@ -474,13 +514,100 @@
       return [];
     }
 
-    function aplicarDatosRemotos(data) {
+    function fusionarUbicaciones(docUbicaciones, subUbicaciones, deletedSet) {
+      const limitsPrevios = new Map(state.ubicaciones.map(u => [String(u.id), u.limitVisible || PAGE_SIZE]));
+      const mapa = new Map();
+
+      const normDoc = normalizarUbicaciones(docUbicaciones, deletedSet);
+      for (const u of normDoc) {
+        mapa.set(String(u.id), {
+          ...u,
+          items: [...u.items]
+        });
+      }
+
+      const normSub = normalizarUbicaciones(subUbicaciones, deletedSet);
+      for (const s of normSub) {
+        const key = String(s.id);
+        if (mapa.has(key)) {
+          const existente = mapa.get(key);
+          const idsItems = new Set(existente.items.map(it => String(it.id)));
+          const combinados = [...existente.items];
+          for (const it of s.items) {
+            if (!idsItems.has(String(it.id))) {
+              idsItems.add(String(it.id));
+              combinados.push(it);
+            }
+          }
+          mapa.set(key, {
+            ...existente,
+            nombre: s.nombre || existente.nombre,
+            name: s.name || existente.name,
+            cerrada: Boolean(s.cerrada ?? existente.cerrada),
+            closed: Boolean(s.closed ?? existente.closed),
+            items: combinados
+          });
+        } else {
+          mapa.set(key, s);
+        }
+      }
+
+      return Array.from(mapa.values()).map(u => ({
+        ...u,
+        limitVisible: limitsPrevios.get(String(u.id)) || PAGE_SIZE
+      }));
+    }
+
+    async function cargarSubcoleccionLocations(docRef, baseData) {
+      const deletedIds = Array.isArray(baseData.deletedLocationIds) ? baseData.deletedLocationIds : [];
+      const deletedSet = new Set(deletedIds.map(String));
+      const docUbicaciones = extraerUbicacionesDeDocumento(baseData);
+      const subUbicaciones = [];
+
+      try {
+        const subSnap = await docRef.collection('locations').get();
+        for (const subDoc of subSnap.docs) {
+          const sData = subDoc.data() || {};
+          const itemsAcumulados = extraerItemsDeObjeto(sData);
+
+          try {
+            const chunksSnap = await subDoc.ref.collection('items_chunks').get();
+            const chunksOrdenados = chunksSnap.docs
+              .map(c => ({ id: c.id, ...(c.data() || {}) }))
+              .sort((a, b) => {
+                const idxA = Number(a.index ?? a.chunkIndex ?? a.order ?? a.id);
+                const idxB = Number(b.index ?? b.chunkIndex ?? b.order ?? b.id);
+                if (!Number.isNaN(idxA) && !Number.isNaN(idxB)) return idxA - idxB;
+                return String(a.id).localeCompare(String(b.id));
+              });
+
+            for (const ch of chunksOrdenados) {
+              itemsAcumulados.push(...extraerItemsDeObjeto(ch));
+            }
+          } catch (eChunk) {
+            console.warn('No se pudieron leer items_chunks de', subDoc.id, eChunk);
+          }
+
+          subUbicaciones.push({
+            ...sData,
+            id: sData.id || subDoc.id,
+            docId: subDoc.id,
+            items: itemsAcumulados
+          });
+        }
+      } catch (eSub) {
+        console.warn('No se pudo leer subcolección locations:', eSub);
+      }
+
+      return fusionarUbicaciones(docUbicaciones, subUbicaciones, deletedSet);
+    }
+
+    async function aplicarDatosRemotos(data, docRef = null) {
       if (!data || typeof data !== 'object') return;
       remoteDocReceived = true;
       cloudActive = true;
       lastCloudError = '';
-      const limitsPrevios = new Map(state.ubicaciones.map(u => [String(u.id), u.limitVisible || PAGE_SIZE]));
-      const listaCruda = extraerUbicacionesDeDocumento(data);
+
       const deletedIds = Array.isArray(data.deletedLocationIds) ? data.deletedLocationIds : [];
       const deletedSet = new Set(deletedIds.map(String));
 
@@ -493,10 +620,16 @@
       }
       state.extraDocFields = extra;
       state.deletedLocationIds = deletedIds;
-      state.ubicaciones = normalizarUbicaciones(listaCruda, deletedSet).map(u => ({
-        ...u,
-        limitVisible: limitsPrevios.get(String(u.id)) || PAGE_SIZE
-      }));
+
+      if (docRef) {
+        state.ubicaciones = await cargarSubcoleccionLocations(docRef, data);
+      } else {
+        const limitsPrevios = new Map(state.ubicaciones.map(u => [String(u.id), u.limitVisible || PAGE_SIZE]));
+        state.ubicaciones = normalizarUbicaciones(extraerUbicacionesDeDocumento(data), deletedSet).map(u => ({
+          ...u,
+          limitVisible: limitsPrevios.get(String(u.id)) || PAGE_SIZE
+        }));
+      }
 
       guardarEstadoLocal();
       renderApp();
@@ -510,21 +643,23 @@
         return;
       }
       const roomId = (cfg.roomId || 'inventarios-mn').trim() || 'inventarios-mn';
+      const docRef = db.collection(FIRESTORE_COLLECTION).doc(roomId);
       actualizarIndicadoresNube(true);
-      db.collection(FIRESTORE_COLLECTION).doc(roomId).get({ source: 'server' })
-        .then((snap) => {
+
+      docRef.get({ source: 'server' })
+        .then(async (snap) => {
           if (snap.exists) {
-            aplicarDatosRemotos(snap.data() || {});
+            await aplicarDatosRemotos(snap.data() || {}, docRef);
           } else {
             cloudActive = true;
             actualizarIndicadoresNube(false);
           }
         })
         .catch(() => {
-          db.collection(FIRESTORE_COLLECTION).doc(roomId).get()
-            .then((snap) => {
+          docRef.get()
+            .then(async (snap) => {
               if (snap.exists) {
-                aplicarDatosRemotos(snap.data() || {});
+                await aplicarDatosRemotos(snap.data() || {}, docRef);
               } else {
                 cloudActive = true;
                 actualizarIndicadoresNube(false);
@@ -571,10 +706,10 @@
 
         const docRef = db.collection(FIRESTORE_COLLECTION).doc(roomId);
 
-        docRef.get().then((snap) => {
+        docRef.get().then(async (snap) => {
           cloudActive = true;
           if (snap.exists) {
-            aplicarDatosRemotos(snap.data() || {});
+            await aplicarDatosRemotos(snap.data() || {}, docRef);
           } else {
             actualizarIndicadoresNube(false);
           }
@@ -585,11 +720,11 @@
           actualizarIndicadoresNube(false);
         });
 
-        unsubscribeSnapshot = docRef.onSnapshot((docSnap) => {
+        unsubscribeSnapshot = docRef.onSnapshot(async (docSnap) => {
           cloudActive = true;
           lastCloudError = '';
           if (docSnap.exists) {
-            aplicarDatosRemotos(docSnap.data() || {});
+            await aplicarDatosRemotos(docSnap.data() || {}, docRef);
           } else if (remoteDocReceived && state.ubicaciones.length > 0) {
             guardarEstado(true);
           } else {
