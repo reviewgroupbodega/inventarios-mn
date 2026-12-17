@@ -164,4 +164,849 @@
           <button
             type="button"
             onclick="setEstadoTodasUbicaciones(true)"
-            class="flex-1 sm:flex-initial px-3 py-2 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate
+            class="flex-1 sm:flex-initial px-3 py-2 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-700">
+            Cerrar Todas
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Contenedor de Ubicaciones -->
+    <section id="contenedor-ubicaciones" class="space-y-4"></section>
+  </main>
+
+  <!-- Modal de Escáner de Código de Barras -->
+  <div id="mn-scanner-modal" aria-hidden="true">
+    <div id="mn-scanner-box">
+      <div class="flex items-center justify-between mb-3">
+        <strong class="text-base text-slate-900">Escanear código de barras</strong>
+        <button
+          type="button"
+          id="mn-close-scanner"
+          class="px-3 py-1.5 rounded-lg border border-slate-300 bg-slate-50 text-slate-800 text-xs font-semibold">
+          Cerrar
+        </button>
+      </div>
+      <div id="mn-reader"></div>
+      <p id="mn-scanner-status" class="mt-2.5 text-xs text-slate-600 text-center">
+        Apunta la cámara trasera al código de barras...
+      </p>
+    </div>
+  </div>
+
+  <script>
+    const STORAGE_KEY = 'inventarios_mn_ropa_v1';
+    const CLOUD_CFG_KEY = 'inventarios_mn_firebase_cfg_v1';
+    const FIRESTORE_COLLECTION = 'inventarios_mn_rooms';
+    const PAGE_SIZE = 100;
+    const PIN_CLOUD = '0023';
+    const PIN_DELETE = '456';
+
+    const DEFAULT_FIREBASE_CONFIG = {
+      apiKey: 'AIzaSyC4BqQqdc6HZEGiHiGLGI2gf6uKifLpZ5U',
+      authDomain: 'inventario-mn.firebaseapp.com',
+      projectId: 'inventario-mn',
+      storageBucket: 'inventario-mn.firebasestorage.app',
+      messagingSenderId: '580798166595',
+      appId: '1:580798166595:web:d762a1ff2c8ecb01dc46f6',
+      roomId: 'inventarios-mn'
+    };
+
+    let state = {
+      ubicaciones: [],
+      deletedLocationIds: [],
+      extraDocFields: {}
+    };
+
+    let db = null;
+    let unsubscribeSnapshot = null;
+    let cloudActive = false;
+
+    function cargarConfigNube() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(CLOUD_CFG_KEY) || 'null');
+        const merged = {
+          ...DEFAULT_FIREBASE_CONFIG,
+          ...(saved || {})
+        };
+        if (!merged.apiKey || !merged.projectId || !merged.appId) {
+          return { ...DEFAULT_FIREBASE_CONFIG };
+        }
+        return merged;
+      } catch (e) {
+        return { ...DEFAULT_FIREBASE_CONFIG };
+      }
+    }
+
+    function actualizarIndicadoresNube(sincronizando = false) {
+      const btnCloud = document.getElementById('btn-cloud-status');
+      const badgeSync = document.getElementById('badge-sync-status');
+
+      if (cloudActive) {
+        btnCloud.textContent = '● Nube Activa';
+        btnCloud.className = 'text-[11px] px-2.5 py-0.5 rounded-full font-semibold border transition cursor-pointer bg-emerald-500/20 text-emerald-300 border-emerald-400/40';
+        badgeSync.textContent = sincronizando ? 'Sincronizando...' : 'Sincronizado';
+        badgeSync.className = sincronizando
+          ? 'text-[11px] px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-200 border border-indigo-400/30 font-medium'
+          : 'text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-200 border border-emerald-400/20 font-medium';
+      } else {
+        btnCloud.textContent = 'Modo Local';
+        btnCloud.className = 'text-[11px] px-2.5 py-0.5 rounded-full font-semibold border transition cursor-pointer bg-amber-500/20 text-amber-200 border-amber-400/30';
+        badgeSync.textContent = 'Solo este equipo';
+        badgeSync.className = 'text-[11px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700 font-medium';
+      }
+    }
+
+    function obtenerCantidadItem(it) {
+      if (!it || typeof it !== 'object') return 0;
+      if (it.cantidad !== undefined && it.cantidad !== null && it.cantidad !== '') {
+        return Number(it.cantidad) || 0;
+      }
+      if (it.dozens !== undefined && it.dozens !== null && it.dozens !== '') {
+        return Number(it.dozens) || 0;
+      }
+      if (it.qty !== undefined && it.qty !== null && it.qty !== '') {
+        return Number(it.qty) || 0;
+      }
+      return 0;
+    }
+
+    function normalizarItems(rawItems) {
+      if (!Array.isArray(rawItems)) return [];
+      return rawItems.map((it, idx) => {
+        const obj = (it && typeof it === 'object') ? it : {};
+        const codigoBarras = String(obj.codigoBarras ?? obj.barcode ?? '').trim();
+        const desc = String(obj.desc ?? obj.descripcion ?? '').trim();
+        const referencia = String(obj.referencia ?? obj.ref ?? desc ?? codigoBarras ?? `ITEM-${idx + 1}`).trim();
+        const cantidad = obtenerCantidadItem(obj);
+
+        return {
+          ...obj,
+          id: obj.id || ('it_' + Date.now() + '_' + idx + '_' + Math.random().toString(36).slice(2, 5)),
+          referencia,
+          codigoBarras,
+          desc: desc || referencia,
+          cantidad,
+          dozens: cantidad,
+          fecha: obj.fecha || obj.createdAt || ''
+        };
+      });
+    }
+
+    function normalizarUbicaciones(rawList) {
+      if (!Array.isArray(rawList)) return [];
+      return rawList.map((u, idx) => {
+        const obj = (u && typeof u === 'object') ? u : {};
+        const nombre = String(obj.nombre ?? obj.name ?? obj.title ?? obj.label ?? obj.locationName ?? `Ubicación ${idx + 1}`).trim();
+        const cerrada = Boolean(obj.cerrada ?? obj.closed ?? obj.isClosed ?? false);
+        const itemsFuente = Array.isArray(obj.items)
+          ? obj.items
+          : (Array.isArray(obj.lines) ? obj.lines : (Array.isArray(obj.entries) ? obj.entries : []));
+
+        return {
+          ...obj,
+          id: obj.id || ('loc_' + Date.now() + '_' + idx + '_' + Math.random().toString(36).slice(2, 5)),
+          nombre,
+          cerrada,
+          closed: cerrada,
+          limitVisible: Number(obj.limitVisible) > 0 ? Number(obj.limitVisible) : PAGE_SIZE,
+          items: normalizarItems(itemsFuente)
+        };
+      });
+    }
+
+    function cargarEstadoLocal() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          const fuente = Array.isArray(parsed.locations)
+            ? parsed.locations
+            : (Array.isArray(parsed.ubicaciones) ? parsed.ubicaciones : []);
+          state.ubicaciones = normalizarUbicaciones(fuente);
+          state.deletedLocationIds = Array.isArray(parsed.deletedLocationIds) ? parsed.deletedLocationIds : [];
+          state.extraDocFields = (parsed.extraDocFields && typeof parsed.extraDocFields === 'object') ? parsed.extraDocFields : {};
+        }
+      } catch (e) {
+        console.error('Error al cargar datos locales:', e);
+      }
+    }
+
+    function guardarEstadoLocal() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({
+          ubicaciones: state.ubicaciones,
+          deletedLocationIds: state.deletedLocationIds,
+          extraDocFields: state.extraDocFields
+        }));
+      } catch (e) {
+        console.error('Error al guardar datos locales:', e);
+      }
+    }
+
+    function serializarUbicacionParaNube(ub) {
+      const itemsNube = ub.items.map(it => {
+        const cant = obtenerCantidadItem(it);
+        const ref = String(it.referencia ?? it.desc ?? it.barcode ?? '').trim();
+        const bar = String(it.codigoBarras ?? it.barcode ?? '').trim();
+        return {
+          ...it,
+          id: it.id,
+          referencia: ref,
+          desc: it.desc !== undefined ? it.desc : ref,
+          barcode: bar,
+          codigoBarras: bar,
+          cantidad: cant,
+          dozens: cant,
+          fecha: it.fecha || ''
+        };
+      });
+
+      return {
+        ...ub,
+        id: ub.id,
+        nombre: ub.nombre,
+        cerrada: Boolean(ub.cerrada),
+        closed: Boolean(ub.cerrada),
+        items: itemsNube
+      };
+    }
+
+    async function guardarEstado(pushNube = true) {
+      guardarEstadoLocal();
+      if (!pushNube || !cloudActive || !db) return;
+
+      const cfg = cargarConfigNube();
+      const roomId = (cfg.roomId || 'inventarios-mn').trim() || 'inventarios-mn';
+
+      try {
+        actualizarIndicadoresNube(true);
+        const payload = {
+          ...(state.extraDocFields || {}),
+          locations: state.ubicaciones.map(serializarUbicacionParaNube),
+          deletedLocationIds: Array.isArray(state.deletedLocationIds) ? state.deletedLocationIds : [],
+          updatedAt: Date.now()
+        };
+        await db.collection(FIRESTORE_COLLECTION).doc(roomId).set(payload, { merge: true });
+        actualizarIndicadoresNube(false);
+      } catch (err) {
+        console.error('Error al sincronizar con Firestore:', err);
+        actualizarIndicadoresNube(false);
+      }
+    }
+
+    function extraerUbicacionesDeDocumento(data) {
+      if (!data || typeof data !== 'object') return [];
+      if (Array.isArray(data.locations)) return data.locations;
+      if (Array.isArray(data.ubicaciones)) return data.ubicaciones;
+      if (data.data && Array.isArray(data.data.locations)) return data.data.locations;
+      if (data.data && Array.isArray(data.data.ubicaciones)) return data.data.ubicaciones;
+      return [];
+    }
+
+    function conectarFirebase() {
+      const cfg = cargarConfigNube();
+      if (!cfg.apiKey || !cfg.projectId || typeof firebase === 'undefined') {
+        cloudActive = false;
+        actualizarIndicadoresNube(false);
+        return;
+      }
+
+      try {
+        if (!firebase.apps.length) {
+          firebase.initializeApp({
+            apiKey: cfg.apiKey,
+            authDomain: cfg.authDomain || `${cfg.projectId}.firebaseapp.com`,
+            projectId: cfg.projectId,
+            storageBucket: cfg.storageBucket || `${cfg.projectId}.firebasestorage.app`,
+            messagingSenderId: cfg.messagingSenderId || '',
+            appId: cfg.appId || ''
+          });
+        }
+
+        db = firebase.firestore();
+        const roomId = (cfg.roomId || 'inventarios-mn').trim() || 'inventarios-mn';
+
+        if (unsubscribeSnapshot) {
+          unsubscribeSnapshot();
+        }
+
+        cloudActive = true;
+        actualizarIndicadoresNube(true);
+
+        unsubscribeSnapshot = db
+          .collection(FIRESTORE_COLLECTION)
+          .doc(roomId)
+          .onSnapshot((docSnap) => {
+            if (docSnap.exists) {
+              const data = docSnap.data() || {};
+              const limitsPrevios = new Map(state.ubicaciones.map(u => [u.id, u.limitVisible || PAGE_SIZE]));
+              const listaCruda = extraerUbicacionesDeDocumento(data);
+
+              const reservedKeys = new Set(['locations', 'ubicaciones', 'deletedLocationIds', 'updatedAt']);
+              const extra = {};
+              for (const k of Object.keys(data)) {
+                if (!reservedKeys.has(k)) {
+                  extra[k] = data[k];
+                }
+              }
+              state.extraDocFields = extra;
+              state.deletedLocationIds = Array.isArray(data.deletedLocationIds) ? data.deletedLocationIds : [];
+              state.ubicaciones = normalizarUbicaciones(listaCruda).map(u => ({
+                ...u,
+                limitVisible: limitsPrevios.get(u.id) || PAGE_SIZE
+              }));
+
+              guardarEstadoLocal();
+              renderApp();
+            } else if (state.ubicaciones.length > 0) {
+              guardarEstado(true);
+            }
+            actualizarIndicadoresNube(false);
+          }, (err) => {
+            console.error('Error escuchando cambios en tiempo real:', err);
+            cloudActive = false;
+            actualizarIndicadoresNube(false);
+          });
+      } catch (err) {
+        console.error('Error inicializando Firebase:', err);
+        cloudActive = false;
+        actualizarIndicadoresNube(false);
+      }
+    }
+
+    function abrirConfigNube() {
+      const pin = prompt('Ingresa el PIN de nube para configurar Firebase:');
+      if (pin !== PIN_CLOUD) {
+        if (pin !== null) alert('PIN incorrecto.');
+        return;
+      }
+
+      const actual = cargarConfigNube();
+      const apiKey = prompt('Firebase apiKey:', actual.apiKey || '');
+      if (apiKey === null) return;
+      const projectId = prompt('Firebase projectId:', actual.projectId || '');
+      if (projectId === null) return;
+      const appId = prompt('Firebase appId:', actual.appId || '');
+      if (appId === null) return;
+      const roomId = prompt('Código de sala/bodega:', actual.roomId || 'inventarios-mn');
+      if (roomId === null) return;
+
+      const nuevaCfg = {
+        ...actual,
+        apiKey: apiKey.trim(),
+        projectId: projectId.trim(),
+        appId: appId.trim(),
+        roomId: (roomId.trim() || 'inventarios-mn')
+      };
+
+      localStorage.setItem(CLOUD_CFG_KEY, JSON.stringify(nuevaCfg));
+      conectarFirebase();
+    }
+
+    function pedirPinBorrado() {
+      const pin = prompt('Ingresa el PIN para eliminar:');
+      if (pin !== PIN_DELETE) {
+        if (pin !== null) alert('PIN incorrecto.');
+        return false;
+      }
+      return true;
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    document.getElementById('form-nueva-ubicacion').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const input = document.getElementById('input-nueva-ubicacion');
+      const nombre = input.value.trim();
+      if (!nombre) return;
+
+      state.ubicaciones.unshift({
+        id: 'loc_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+        nombre,
+        cerrada: false,
+        closed: false,
+        limitVisible: PAGE_SIZE,
+        items: []
+      });
+
+      input.value = '';
+      renderApp();
+      guardarEstado(true);
+    });
+
+    function toggleCerrarUbicacion(ubId) {
+      const ub = state.ubicaciones.find(u => u.id === ubId);
+      if (!ub) return;
+      ub.cerrada = !ub.cerrada;
+      ub.closed = ub.cerrada;
+      renderApp();
+      guardarEstado(true);
+    }
+
+    function setEstadoTodasUbicaciones(cerrar) {
+      state.ubicaciones.forEach(u => {
+        u.cerrada = cerrar;
+        u.closed = cerrar;
+      });
+      renderApp();
+      guardarEstado(true);
+    }
+
+    function eliminarUbicacion(ubId) {
+      const ub = state.ubicaciones.find(u => u.id === ubId);
+      if (!ub) return;
+      if (!pedirPinBorrado()) return;
+      if (!confirm(`¿Eliminar la ubicación "${ub.nombre}" y todas sus líneas?`)) return;
+
+      if (!state.deletedLocationIds.includes(ub.id)) {
+        state.deletedLocationIds.push(ub.id);
+      }
+      state.ubicaciones = state.ubicaciones.filter(u => u.id !== ubId);
+      renderApp();
+      guardarEstado(true);
+    }
+
+    function agregarLinea(event, ubId) {
+      event.preventDefault();
+      const ub = state.ubicaciones.find(u => u.id === ubId);
+      if (!ub || ub.cerrada) return;
+
+      const refInput = document.getElementById(`ref-${ubId}`);
+      const barInput = document.getElementById(`bar-${ubId}`);
+      const cantInput = document.getElementById(`cant-${ubId}`);
+
+      const referencia = (refInput ? refInput.value : '').trim();
+      const codigoBarras = (barInput ? barInput.value : '').trim();
+      const cantidad = Number(cantInput ? cantInput.value : 0);
+
+      if (!referencia && !codigoBarras) {
+        alert('Ingresa al menos una referencia o un código de barras.');
+        return;
+      }
+      if (!Number.isFinite(cantidad) || cantidad <= 0) {
+        alert('Ingresa una cantidad mayor a 0.');
+        return;
+      }
+
+      const refFinal = referencia || codigoBarras;
+      ub.items.push({
+        id: 'itm_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+        referencia: refFinal,
+        desc: refFinal,
+        codigoBarras,
+        barcode: codigoBarras,
+        cantidad,
+        dozens: cantidad,
+        fecha: new Date().toLocaleString()
+      });
+
+      if (refInput) refInput.value = '';
+      if (barInput) barInput.value = '';
+      if (cantInput) cantInput.value = '';
+
+      renderApp();
+      guardarEstado(true);
+
+      const nextRef = document.getElementById(`ref-${ubId}`);
+      if (nextRef) nextRef.focus();
+    }
+
+    function eliminarLinea(ubId, itemId) {
+      const ub = state.ubicaciones.find(u => u.id === ubId);
+      if (!ub || ub.cerrada) return;
+      if (!pedirPinBorrado()) return;
+
+      ub.items = ub.items.filter(it => it.id !== itemId);
+      renderApp();
+      guardarEstado(true);
+    }
+
+    function cargarMasLineas(ubId) {
+      const ub = state.ubicaciones.find(u => u.id === ubId);
+      if (!ub) return;
+      ub.limitVisible = (ub.limitVisible || PAGE_SIZE) + PAGE_SIZE;
+      guardarEstadoLocal();
+      renderApp();
+    }
+
+    function resetearLimiteLineas(ubId) {
+      const ub = state.ubicaciones.find(u => u.id === ubId);
+      if (!ub) return;
+      ub.limitVisible = PAGE_SIZE;
+      guardarEstadoLocal();
+      renderApp();
+    }
+
+    function actualizarEstadisticas() {
+      const totalUbicaciones = state.ubicaciones.length;
+      let totalLineas = 0;
+      let totalCantidad = 0;
+
+      for (const ub of state.ubicaciones) {
+        totalLineas += ub.items.length;
+        for (const it of ub.items) {
+          totalCantidad += obtenerCantidadItem(it);
+        }
+      }
+
+      document.getElementById('stat-ubicaciones').textContent = totalUbicaciones;
+      document.getElementById('stat-lineas').textContent = totalLineas;
+      document.getElementById('stat-cantidad').textContent = totalCantidad;
+    }
+
+    function renderApp() {
+      actualizarEstadisticas();
+
+      const filtro = (document.getElementById('input-filtro-ubicacion').value || '').trim().toLowerCase();
+      const contenedor = document.getElementById('contenedor-ubicaciones');
+
+      const ubicacionesFiltradas = state.ubicaciones.filter(ub => {
+        if (!filtro) return true;
+        const matchUb = ub.nombre.toLowerCase().includes(filtro);
+        const matchItem = ub.items.some(it =>
+          String(it.referencia || '').toLowerCase().includes(filtro) ||
+          String(it.codigoBarras || '').toLowerCase().includes(filtro) ||
+          String(it.desc || '').toLowerCase().includes(filtro)
+        );
+        return matchUb || matchItem;
+      });
+
+      if (ubicacionesFiltradas.length === 0) {
+        contenedor.innerHTML = `
+          <div class="bg-white rounded-xl p-8 border border-slate-200 text-center text-slate-500 text-sm">
+            No hay ubicaciones para mostrar. Crea una arriba para comenzar a cargar ropa.
+          </div>
+        `;
+        return;
+      }
+
+      contenedor.innerHTML = ubicacionesFiltradas.map(ub => {
+        const itemsFiltrados = filtro
+          ? ub.items.filter(it =>
+              ub.nombre.toLowerCase().includes(filtro) ||
+              String(it.referencia || '').toLowerCase().includes(filtro) ||
+              String(it.codigoBarras || '').toLowerCase().includes(filtro) ||
+              String(it.desc || '').toLowerCase().includes(filtro)
+            )
+          : ub.items;
+
+        const totalUbCantidad = ub.items.reduce((acc, it) => acc + obtenerCantidadItem(it), 0);
+        const limit = ub.limitVisible || PAGE_SIZE;
+        const visibles = itemsFiltrados.slice(0, limit);
+        const restantes = Math.max(0, itemsFiltrados.length - visibles.length);
+
+        const filasHtml = visibles.length > 0
+          ? visibles.map((it, idx) => `
+              <tr class="border-b border-slate-100 hover:bg-slate-50">
+                <td class="py-2.5 px-2.5 text-xs text-slate-400 font-medium">${idx + 1}</td>
+                <td class="py-2.5 px-2.5 text-sm font-bold text-slate-900 ref-code">${escapeHtml(it.referencia)}</td>
+                <td class="py-2.5 px-2.5 text-xs text-slate-600 barcode-code">${escapeHtml(it.codigoBarras || '—')}</td>
+                <td class="py-2.5 px-2.5 text-sm font-extrabold text-emerald-700 text-right">${obtenerCantidadItem(it)}</td>
+                <td class="py-2.5 px-2 text-right">
+                  ${
+                    ub.cerrada
+                      ? '<span class="text-[11px] text-slate-400">Cerrada</span>'
+                      : `<button type="button" onclick="eliminarLinea('${ub.id}', '${it.id}')" class="px-2 py-1 rounded text-xs font-semibold text-rose-600 hover:bg-rose-50">Quitar</button>`
+                  }
+                </td>
+              </tr>
+            `).join('')
+          : `
+              <tr>
+                <td colspan="5" class="py-6 px-3 text-center text-xs text-slate-400">
+                  Sin líneas cargadas en esta ubicación.
+                </td>
+              </tr>
+            `;
+
+        const paginacionHtml = `
+          <div class="mt-3 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+            <span>
+              Mostrando <strong>${visibles.length}</strong> de <strong>${itemsFiltrados.length}</strong> líneas
+              ${restantes > 0 ? `(quedan <strong>${restantes}</strong> por mostrar)` : ''}
+            </span>
+            <div class="flex items-center gap-2">
+              ${
+                restantes > 0
+                  ? `<button type="button" onclick="cargarMasLineas('${ub.id}')" class="px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-semibold">
+                       Cargar más (${Math.min(PAGE_SIZE, restantes)})
+                     </button>`
+                  : ''
+              }
+              ${
+                itemsFiltrados.length > PAGE_SIZE && visibles.length > PAGE_SIZE
+                  ? `<button type="button" onclick="resetearLimiteLineas('${ub.id}')" class="px-2.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold text-slate-700">
+                       Ver primeras 100
+                     </button>`
+                  : ''
+              }
+            </div>
+          </div>
+        `;
+
+        const formularioHtml = ub.cerrada
+          ? `
+              <div class="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-xs font-medium">
+                Esta ubicación está <strong>CERRADA</strong>. Ábrela nuevamente si necesitas agregar o quitar líneas.
+              </div>
+            `
+          : `
+              <form onsubmit="agregarLinea(event, '${ub.id}')" class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 bg-slate-50 p-3 rounded-xl border border-slate-200">
+                <div class="sm:col-span-4">
+                  <label class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Referencia *</label>
+                  <input
+                    id="ref-${ub.id}"
+                    type="text"
+                    required
+                    placeholder="Ej. CAM-102"
+                    class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+
+                <div class="sm:col-span-4">
+                  <label class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Código de barras</label>
+                  <div class="flex gap-1.5">
+                    <input
+                      id="bar-${ub.id}"
+                      type="text"
+                      placeholder="Opcional o escanear"
+                      class="flex-1 min-w-0 px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                    <button
+                      type="button"
+                      onclick="abrirEscanerCodigo('bar-${ub.id}')"
+                      class="px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold whitespace-nowrap">
+                      Escanear
+                    </button>
+                  </div>
+                </div>
+
+                <div class="sm:col-span-2">
+                  <label class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Cantidad *</label>
+                  <input
+                    id="cant-${ub.id}"
+                    type="number"
+                    min="1"
+                    step="1"
+                    required
+                    placeholder="0"
+                    class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  />
+                </div>
+
+                <div class="sm:col-span-2 flex items-end">
+                  <button
+                    type="submit"
+                    class="w-full px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold transition">
+                    + Agregar
+                  </button>
+                </div>
+              </form>
+            `;
+
+        return `
+          <article class="bg-white rounded-xl p-4 border border-slate-200 shadow-sm space-y-3.5">
+            <div class="flex flex-wrap items-start justify-between gap-2">
+              <div class="min-w-0">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <h2 class="text-base sm:text-lg font-extrabold text-slate-900 break-words">${escapeHtml(ub.nombre)}</h2>
+                  <span class="text-xs px-2.5 py-0.5 rounded-full font-bold ${
+                    ub.cerrada
+                      ? 'bg-rose-100 text-rose-700'
+                      : 'bg-emerald-100 text-emerald-700'
+                  }">
+                    ${ub.cerrada ? 'Cerrada' : 'Abierta'}
+                  </span>
+                </div>
+                <p class="text-xs text-slate-600 mt-1">
+                  <strong>${ub.items.length}</strong> líneas • Total en ubicación: <strong class="text-emerald-700">${totalUbCantidad}</strong>
+                </p>
+              </div>
+
+              <div class="flex items-center gap-2 flex-wrap">
+                <button
+                  type="button"
+                  onclick="exportarUbicacionExcel('${ub.id}')"
+                  class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold">
+                  Exportar Excel
+                </button>
+                <button
+                  type="button"
+                  onclick="toggleCerrarUbicacion('${ub.id}')"
+                  class="px-3 py-1.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs font-semibold">
+                  ${ub.cerrada ? 'Reabrir' : 'Cerrar'}
+                </button>
+                <button
+                  type="button"
+                  onclick="eliminarUbicacion('${ub.id}')"
+                  class="px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold">
+                  Eliminar
+                </button>
+              </div>
+            </div>
+
+            ${formularioHtml}
+
+            <div class="overflow-x-auto">
+              <table class="w-full text-left border-collapse">
+                <thead>
+                  <tr class="border-b border-slate-200 text-[11px] font-bold uppercase text-slate-500">
+                    <th class="py-2 px-2.5">#</th>
+                    <th class="py-2 px-2.5">Referencia</th>
+                    <th class="py-2 px-2.5">Código de barras</th>
+                    <th class="py-2 px-2.5 text-right">Cantidad</th>
+                    <th class="py-2 px-2 text-right">Acción</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${filasHtml}
+                </tbody>
+              </table>
+            </div>
+
+            ${paginacionHtml}
+          </article>
+        `;
+      }).join('');
+    }
+
+    function limpiarNombreArchivo(texto) {
+      return String(texto || 'inventario')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-zA-Z0-9_-]+/g, '_')
+        .replace(/^_+|_+$/g, '') || 'inventario';
+    }
+
+    // Descarga automática a Excel (.xlsx) con cada dato en su propia celda
+    function descargarFilasExcel(filas, nombreArchivo) {
+      if (!filas || filas.length === 0) {
+        alert('No hay datos para exportar a Excel.');
+        return;
+      }
+      if (typeof XLSX === 'undefined') {
+        alert('No se cargó la librería de Excel.');
+        return;
+      }
+
+      const worksheet = XLSX.utils.json_to_sheet(filas);
+      const workbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook, worksheet, 'Inventario');
+      XLSX.writeFile(workbook, nombreArchivo, { bookType: 'xlsx', type: 'binary' });
+    }
+
+    function exportarUbicacionExcel(ubId) {
+      const ub = state.ubicaciones.find(u => u.id === ubId);
+      if (!ub) return;
+
+      const filas = ub.items.map((it, index) => ({
+        Nro: index + 1,
+        Ubicacion: ub.nombre,
+        Estado_Ubicacion: ub.cerrada ? 'Cerrada' : 'Abierta',
+        Referencia: it.referencia || '',
+        Codigo_Barras: it.codigoBarras || '',
+        Cantidad: obtenerCantidadItem(it),
+        Fecha_Registro: it.fecha || ''
+      }));
+
+      descargarFilasExcel(filas, `inventario_${limpiarNombreArchivo(ub.nombre)}.xlsx`);
+    }
+
+    function exportarTodoExcel() {
+      const filas = [];
+      let contador = 1;
+
+      for (const ub of state.ubicaciones) {
+        for (const it of ub.items) {
+          filas.push({
+            Nro: contador++,
+            Ubicacion: ub.nombre,
+            Estado_Ubicacion: ub.cerrada ? 'Cerrada' : 'Abierta',
+            Referencia: it.referencia || '',
+            Codigo_Barras: it.codigoBarras || '',
+            Cantidad: obtenerCantidadItem(it),
+            Fecha_Registro: it.fecha || ''
+          });
+        }
+      }
+
+      descargarFilasExcel(filas, 'inventario_general_ropa.xlsx');
+    }
+
+    // Escáner de cámara con html5-qrcode
+    (function initScanner() {
+      let html5QrCode = null;
+      let targetInputId = null;
+
+      function stopScanner() {
+        const modal = document.getElementById('mn-scanner-modal');
+        const statusEl = document.getElementById('mn-scanner-status');
+
+        if (html5QrCode && html5QrCode.isScanning) {
+          html5QrCode.stop().then(() => {
+            html5QrCode.clear();
+          }).catch(() => {});
+        }
+        if (modal) {
+          modal.classList.remove('active');
+          modal.setAttribute('aria-hidden', 'true');
+        }
+        if (statusEl) {
+          statusEl.textContent = 'Apunta la cámara trasera al código de barras...';
+        }
+      }
+
+      window.abrirEscanerCodigo = function (inputId) {
+        targetInputId = inputId;
+        const modal = document.getElementById('mn-scanner-modal');
+        const statusEl = document.getElementById('mn-scanner-status');
+
+        if (!modal || typeof Html5Qrcode === 'undefined') {
+          alert('El escáner no está disponible en este dispositivo.');
+          return;
+        }
+
+        modal.classList.add('active');
+        modal.setAttribute('aria-hidden', 'false');
+
+        if (!html5QrCode) {
+          html5QrCode = new Html5Qrcode('mn-reader');
+        }
+
+        html5QrCode.start(
+          { facingMode: 'environment' },
+          {
+            fps: 12,
+            qrbox: { width: 250, height: 130 },
+            aspectRatio: 1.333
+          },
+          (decodedText) => {
+            const inputEl = document.getElementById(targetInputId);
+            if (inputEl) {
+              inputEl.value = decodedText.trim();
+              inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+              inputEl.dispatchEvent(new Event('change', { bubbles: true }));
+            }
+            if (navigator.vibrate) {
+              navigator.vibrate(120);
+            }
+            stopScanner();
+          },
+          () => {}
+        ).catch((err) => {
+          console.error('Error al iniciar cámara:', err);
+          if (statusEl) {
+            statusEl.textContent = 'No se pudo acceder a la cámara. Revisa los permisos o escribe el código manualmente.';
+          }
+        });
+      };
+
+      document.addEventListener('DOM
