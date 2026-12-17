@@ -10,7 +10,6 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="Inventarios MN" />
-  <link rel="manifest" href="./manifest.json" />
   <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png" />
   <link rel="apple-touch-icon" sizes="512x512" href="./icon-512.png" />
 
@@ -32,6 +31,10 @@
     .ref-code, .barcode-code, .date-code {
       white-space: nowrap;
       font-variant-numeric: tabular-nums;
+    }
+
+    .dup-row {
+      background-color: #fefce8;
     }
 
     #mn-scanner-modal {
@@ -207,6 +210,9 @@
       deletedLocationIds: [],
       extraDocFields: {}
     };
+
+    let onlyDuplicatesFilter = {};
+    let editingItem = null; // { ubId, itemId }
 
     let db = null;
     let unsubscribeSnapshot = null;
@@ -634,6 +640,9 @@
       if (!ub) return;
       ub.cerrada = !ub.cerrada;
       ub.closed = ub.cerrada;
+      if (editingItem && String(editingItem.ubId) === String(ubId)) {
+        editingItem = null;
+      }
       renderApp();
       guardarEstado(true);
     }
@@ -643,6 +652,7 @@
         u.cerrada = cerrar;
         u.closed = cerrar;
       });
+      if (cerrar) editingItem = null;
       renderApp();
       guardarEstado(true);
     }
@@ -658,6 +668,67 @@
         state.deletedLocationIds.push(ub.id);
       }
       state.ubicaciones = state.ubicaciones.filter(u => String(u.id) !== idStr);
+      if (editingItem && String(editingItem.ubId) === idStr) {
+        editingItem = null;
+      }
+      renderApp();
+      guardarEstado(true);
+    }
+
+    function toggleSoloDuplicados(ubId) {
+      const key = String(ubId);
+      onlyDuplicatesFilter[key] = !onlyDuplicatesFilter[key];
+      renderApp();
+    }
+
+    function iniciarEdicionLinea(ubId, itemId) {
+      const ub = state.ubicaciones.find(u => String(u.id) === String(ubId));
+      if (!ub || ub.cerrada) return;
+      editingItem = { ubId: String(ubId), itemId: String(itemId) };
+      renderApp();
+    }
+
+    function cancelarEdicionLinea() {
+      editingItem = null;
+      renderApp();
+    }
+
+    function guardarEdicionLinea(ubId, itemId) {
+      const ub = state.ubicaciones.find(u => String(u.id) === String(ubId));
+      if (!ub || ub.cerrada) return;
+      const it = ub.items.find(x => String(x.id) === String(itemId));
+      if (!it) return;
+
+      const refEl = document.getElementById(`edit-ref-${itemId}`);
+      const barEl = document.getElementById(`edit-bar-${itemId}`);
+      const docEl = document.getElementById(`edit-doc-${itemId}`);
+      const uniEl = document.getElementById(`edit-uni-${itemId}`);
+
+      const referencia = (refEl ? refEl.value : it.referencia).trim();
+      const codigoBarras = (barEl ? barEl.value : it.codigoBarras).trim();
+      const dozens = Number(docEl && docEl.value !== '' ? docEl.value : 0) || 0;
+      const units = Number(uniEl && uniEl.value !== '' ? uniEl.value : 0) || 0;
+
+      if (!referencia && !codigoBarras) {
+        alert('Ingresa una referencia o código de barras.');
+        return;
+      }
+      if (dozens <= 0 && units <= 0) {
+        alert('Ingresa al menos una docena o una unidad.');
+        return;
+      }
+
+      const refFinal = referencia || codigoBarras;
+      it.referencia = refFinal;
+      it.ref = refFinal;
+      it.desc = refFinal;
+      it.codigoBarras = codigoBarras;
+      it.barcode = codigoBarras;
+      it.dozens = dozens;
+      it.units = units;
+      it.cantidad = dozens + units;
+
+      editingItem = null;
       renderApp();
       guardarEstado(true);
     }
@@ -719,6 +790,9 @@
       if (!pedirPinBorrado()) return;
 
       ub.items = ub.items.filter(it => String(it.id) !== String(itemId));
+      if (editingItem && String(editingItem.itemId) === String(itemId)) {
+        editingItem = null;
+      }
       renderApp();
       guardarEstado(true);
     }
@@ -783,364 +857,24 @@
       }
 
       contenedor.innerHTML = ubicacionesFiltradas.map(ub => {
-        const itemsFiltrados = filtro
+        const keyUb = String(ub.id);
+        const soloDup = Boolean(onlyDuplicatesFilter[keyUb]);
+
+        const conteoRefs = new Map();
+        for (const it of ub.items) {
+          const rKey = String(it.referencia || it.codigoBarras || '').trim().toLowerCase();
+          if (rKey) {
+            conteoRefs.set(rKey, (conteoRefs.get(rKey) || 0) + 1);
+          }
+        }
+        const totalDuplicados = ub.items.filter(it => {
+          const rKey = String(it.referencia || it.codigoBarras || '').trim().toLowerCase();
+          return rKey && (conteoRefs.get(rKey) || 0) > 1;
+        }).length;
+
+        let itemsFiltrados = filtro
           ? ub.items.filter(it =>
               ub.nombre.toLowerCase().includes(filtro) ||
               String(it.referencia || '').toLowerCase().includes(filtro) ||
               String(it.codigoBarras || '').toLowerCase().includes(filtro) ||
               String(it.desc || '').toLowerCase().includes(filtro)
-            )
-          : ub.items;
-
-        const totalUbCantidad = ub.items.reduce((acc, it) => acc + obtenerCantidadItem(it), 0);
-        const totalUbDocenas = ub.items.reduce((acc, it) => acc + obtenerDocenasItem(it), 0);
-        const totalUbUnidades = ub.items.reduce((acc, it) => acc + obtenerUnidadesItem(it), 0);
-        const limit = ub.limitVisible || PAGE_SIZE;
-        const visibles = itemsFiltrados.slice(0, limit);
-        const restantes = Math.max(0, itemsFiltrados.length - visibles.length);
-
-        const filasHtml = visibles.length > 0
-          ? visibles.map((it, idx) => {
-              const docVal = obtenerDocenasItem(it);
-              const uniVal = obtenerUnidadesItem(it);
-              const cantVal = obtenerCantidadItem(it);
-              return `
-                <tr class="border-b border-slate-100 hover:bg-slate-50">
-                  <td class="py-2.5 px-2 text-xs text-slate-400 font-medium">${idx + 1}</td>
-                  <td class="py-2.5 px-2 text-sm font-bold text-slate-900 ref-code">${escapeHtml(it.referencia)}</td>
-                  <td class="py-2.5 px-2 text-xs text-slate-600 barcode-code">${escapeHtml(it.codigoBarras || '—')}</td>
-                  <td class="py-2.5 px-2 text-xs font-semibold text-indigo-700 text-right">${docVal}</td>
-                  <td class="py-2.5 px-2 text-xs font-semibold text-slate-700 text-right">${uniVal}</td>
-                  <td class="py-2.5 px-2 text-sm font-extrabold text-emerald-700 text-right">${cantVal}</td>
-                  <td class="py-2.5 px-2 text-[11px] text-slate-500 date-code">${escapeHtml(it.fecha || '—')}</td>
-                  <td class="py-2.5 px-2 text-right">
-                    ${
-                      ub.cerrada
-                        ? '<span class="text-[11px] text-slate-400">Cerrada</span>'
-                        : `<button type="button" onclick="eliminarLinea('${ub.id}', '${it.id}')" class="px-2 py-1 rounded text-xs font-semibold text-rose-600 hover:bg-rose-50">Quitar</button>`
-                    }
-                  </td>
-                </tr>
-              `;
-            }).join('')
-          : `
-              <tr>
-                <td colspan="8" class="py-6 px-3 text-center text-xs text-slate-400">
-                  Sin líneas cargadas en esta ubicación.
-                </td>
-              </tr>
-            `;
-
-        const paginacionHtml = `
-          <div class="mt-3 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
-            <span>
-              Mostrando <strong>${visibles.length}</strong> de <strong>${itemsFiltrados.length}</strong> líneas
-              ${restantes > 0 ? `(quedan <strong>${restantes}</strong> por mostrar)` : ''}
-            </span>
-            <div class="flex items-center gap-2">
-              ${
-                restantes > 0
-                  ? `<button type="button" onclick="cargarMasLineas('${ub.id}')" class="px-3.5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-semibold">
-                       Cargar más (${Math.min(PAGE_SIZE, restantes)})
-                     </button>`
-                  : ''
-              }
-              ${
-                itemsFiltrados.length > PAGE_SIZE && visibles.length > PAGE_SIZE
-                  ? `<button type="button" onclick="resetearLimiteLineas('${ub.id}')" class="px-2.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 font-semibold text-slate-700">
-                       Ver primeras 100
-                     </button>`
-                  : ''
-              }
-            </div>
-          </div>
-        `;
-
-        const formularioHtml = ub.cerrada
-          ? `
-              <div class="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-900 text-xs font-medium">
-                Esta ubicación está <strong>CERRADA</strong>. Ábrela nuevamente si necesitas agregar o quitar líneas.
-              </div>
-            `
-          : `
-              <form onsubmit="agregarLinea(event, '${ub.id}')" class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 bg-slate-50 p-3 rounded-xl border border-slate-200">
-                <div class="sm:col-span-3">
-                  <label class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Referencia *</label>
-                  <input
-                    id="ref-${ub.id}"
-                    type="text"
-                    required
-                    placeholder="Ej. CAM-102"
-                    class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                  />
-                </div>
-
-                <div class="sm:col-span-3">
-                  <label class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Código de barras</label>
-                  <div class="flex gap-1.5">
-                    <input
-                      id="bar-${ub.id}"
-                      type="text"
-                      placeholder="Opcional"
-                      class="flex-1 min-w-0 px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    />
-                    <button
-                      type="button"
-                      onclick="abrirEscanerCodigo('bar-${ub.id}')"
-                      class="px-2.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold whitespace-nowrap">
-                      Escanear
-                    </button>
-                  </div>
-                </div>
-
-                <div class="grid grid-cols-2 gap-2 sm:col-span-4">
-                  <div>
-                    <label class="block text-[11px] font-bold uppercase text-indigo-700 mb-1">Docenas</label>
-                    <input
-                      id="doc-${ub.id}"
-                      type="number"
-                      min="0"
-                      step="1"
-                      placeholder="0"
-                      class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    />
-                  </div>
-                  <div>
-                    <label class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Unidades</label>
-                    <input
-                      id="uni-${ub.id}"
-                      type="number"
-                      min="0"
-                      step="1"
-                      placeholder="0"
-                      class="w-full px-3 py-2 rounded-lg border border-slate-300 bg-white text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                    />
-                  </div>
-                </div>
-
-                <div class="sm:col-span-2 flex items-end">
-                  <button
-                    type="submit"
-                    class="w-full px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-bold transition">
-                    + Agregar
-                  </button>
-                </div>
-              </form>
-            `;
-
-        return `
-          <article class="bg-white rounded-xl p-4 border border-slate-200 shadow-sm space-y-3.5">
-            <div class="flex flex-wrap items-start justify-between gap-2">
-              <div class="min-w-0">
-                <div class="flex items-center gap-2 flex-wrap">
-                  <h2 class="text-base sm:text-lg font-extrabold text-slate-900 break-words">${escapeHtml(ub.nombre)}</h2>
-                  <span class="text-xs px-2.5 py-0.5 rounded-full font-bold ${
-                    ub.cerrada
-                      ? 'bg-rose-100 text-rose-700'
-                      : 'bg-emerald-100 text-emerald-700'
-                  }">
-                    ${ub.cerrada ? 'Cerrada' : 'Abierta'}
-                  </span>
-                </div>
-                <p class="text-xs text-slate-600 mt-1">
-                  <strong>${ub.items.length}</strong> líneas • Docenas: <strong class="text-indigo-700">${totalUbDocenas}</strong> • Unidades: <strong>${totalUbUnidades}</strong> • Total: <strong class="text-emerald-700">${totalUbCantidad}</strong>
-                </p>
-              </div>
-
-              <div class="flex items-center gap-2 flex-wrap">
-                <button
-                  type="button"
-                  onclick="exportarUbicacionExcel('${ub.id}')"
-                  class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold">
-                  Exportar Excel
-                </button>
-                <button
-                  type="button"
-                  onclick="toggleCerrarUbicacion('${ub.id}')"
-                  class="px-3 py-1.5 rounded-lg border border-slate-300 bg-slate-50 hover:bg-slate-100 text-slate-800 text-xs font-semibold">
-                  ${ub.cerrada ? 'Reabrir' : 'Cerrar'}
-                </button>
-                <button
-                  type="button"
-                  onclick="eliminarUbicacion('${ub.id}')"
-                  class="px-2.5 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold">
-                  Eliminar
-                </button>
-              </div>
-            </div>
-
-            ${formularioHtml}
-
-            <div class="overflow-x-auto">
-              <table class="w-full text-left border-collapse">
-                <thead>
-                  <tr class="border-b border-slate-200 text-[11px] font-bold uppercase text-slate-500">
-                    <th class="py-2 px-2">#</th>
-                    <th class="py-2 px-2">Referencia</th>
-                    <th class="py-2 px-2">Código de barras</th>
-                    <th class="py-2 px-2 text-right">Docenas</th>
-                    <th class="py-2 px-2 text-right">Unidades</th>
-                    <th class="py-2 px-2 text-right">Cantidad</th>
-                    <th class="py-2 px-2">Fecha y hora</th>
-                    <th class="py-2 px-2 text-right">Acción</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  ${filasHtml}
-                </tbody>
-              </table>
-            </div>
-
-            ${paginacionHtml}
-          </article>
-        `;
-      }).join('');
-    }
-
-    function limpiarNombreArchivo(texto) {
-      return String(texto || 'inventario')
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .replace(/[^a-zA-Z0-9_-]+/g, '_')
-        .replace(/^_+|_+$/g, '') || 'inventario';
-    }
-
-    function descargarFilasExcel(filas, nombreArchivo) {
-      if (!filas || filas.length === 0) {
-        alert('No hay datos para exportar a Excel.');
-        return;
-      }
-      if (typeof XLSX === 'undefined') {
-        alert('No se cargó la librería de Excel.');
-        return;
-      }
-
-      const worksheet = XLSX.utils.json_to_sheet(filas);
-      const workbook = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(workbook, worksheet, 'Inventario');
-      XLSX.writeFile(workbook, nombreArchivo, { bookType: 'xlsx', type: 'binary' });
-    }
-
-    function exportarUbicacionExcel(ubId) {
-      const ub = state.ubicaciones.find(u => String(u.id) === String(ubId));
-      if (!ub) return;
-
-      const filas = ub.items.map((it, index) => ({
-        Nro: index + 1,
-        Ubicacion: ub.nombre,
-        Estado_Ubicacion: ub.cerrada ? 'Cerrada' : 'Abierta',
-        Referencia: it.referencia || '',
-        Codigo_Barras: it.codigoBarras || '',
-        Docenas: obtenerDocenasItem(it),
-        Unidades: obtenerUnidadesItem(it),
-        Cantidad: obtenerCantidadItem(it),
-        Fecha_Hora: it.fecha || ''
-      }));
-
-      descargarFilasExcel(filas, `inventario_${limpiarNombreArchivo(ub.nombre)}.xlsx`);
-    }
-
-    function exportarTodoExcel() {
-      const filas = [];
-      let contador = 1;
-
-      for (const ub of state.ubicaciones) {
-        for (const it of ub.items) {
-          filas.push({
-            Nro: contador++,
-            Ubicacion: ub.nombre,
-            Estado_Ubicacion: ub.cerrada ? 'Cerrada' : 'Abierta',
-            Referencia: it.referencia || '',
-            Codigo_Barras: it.codigoBarras || '',
-            Docenas: obtenerDocenasItem(it),
-            Unidades: obtenerUnidadesItem(it),
-            Cantidad: obtenerCantidadItem(it),
-            Fecha_Hora: it.fecha || ''
-          });
-        }
-      }
-
-      descargarFilasExcel(filas, 'inventario_general_ropa.xlsx');
-    }
-
-    (function initScanner() {
-      let html5QrCode = null;
-      let targetInputId = null;
-
-      function stopScanner() {
-        const modal = document.getElementById('mn-scanner-modal');
-        const statusEl = document.getElementById('mn-scanner-status');
-
-        if (html5QrCode && html5QrCode.isScanning) {
-          html5QrCode.stop().then(() => {
-            html5QrCode.clear();
-          }).catch(() => {});
-        }
-        if (modal) {
-          modal.classList.remove('active');
-          modal.setAttribute('aria-hidden', 'true');
-        }
-        if (statusEl) {
-          statusEl.textContent = 'Apunta la cámara trasera al código de barras...';
-        }
-      }
-
-      window.abrirEscanerCodigo = function (inputId) {
-        targetInputId = inputId;
-        const modal = document.getElementById('mn-scanner-modal');
-        const statusEl = document.getElementById('mn-scanner-status');
-
-        if (!modal || typeof Html5Qrcode === 'undefined') {
-          alert('El escáner no está disponible en este dispositivo.');
-          return;
-        }
-
-        modal.classList.add('active');
-        modal.setAttribute('aria-hidden', 'false');
-
-        if (!html5QrCode) {
-          html5QrCode = new Html5Qrcode('mn-reader');
-        }
-
-        html5QrCode.start(
-          { facingMode: 'environment' },
-          {
-            fps: 12,
-            qrbox: { width: 250, height: 130 },
-            aspectRatio: 1.333
-          },
-          (decodedText) => {
-            const inputEl = document.getElementById(targetInputId);
-            if (inputEl) {
-              inputEl.value = decodedText.trim();
-              inputEl.dispatchEvent(new Event('input', { bubbles: true }));
-              inputEl.dispatchEvent(new Event('change', { bubbles: true }));
-            }
-            if (navigator.vibrate) {
-              navigator.vibrate(120);
-            }
-            stopScanner();
-          },
-          () => {}
-        ).catch((err) => {
-          console.error('Error al iniciar cámara:', err);
-          if (statusEl) {
-            statusEl.textContent = 'No se pudo acceder a la cámara. Revisa los permisos o escribe el código manualmente.';
-          }
-        });
-      };
-
-      document.addEventListener('DOMContentLoaded', () => {
-        const closeBtn = document.getElementById('mn-close-scanner');
-        if (closeBtn) {
-          closeBtn.addEventListener('click', stopScanner);
-        }
-      });
-    })();
-
-    cargarEstadoLocal();
-    renderApp();
-    conectarFirebase();
-  </script>
-</body>
-</html>
